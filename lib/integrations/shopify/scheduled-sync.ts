@@ -1,6 +1,7 @@
 import "server-only";
 
 import {
+  SHOPIFY_BACKFILL_VERSION,
   SHOPIFY_SYNC_INTERVAL_MS,
   isLiveShopifyIntegration,
   isShopifySyncDue,
@@ -177,6 +178,7 @@ async function markInitialBackfillDone(
         ...prev,
         shopify_initial_backfill_pending: false,
         shopify_initial_backfill_done: true,
+        shopify_backfill_version: SHOPIFY_BACKFILL_VERSION,
       } as Json,
     })
     .eq("id", integration.id);

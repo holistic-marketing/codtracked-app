@@ -38,6 +38,8 @@ export function shopifyGidToExternalId(gidOrId: string): string {
 export type ShopifyOrderJobPayload = {
   external_order_id: string;
   order_number?: string;
+  /** Shopify's order date (UTC ISO). */
+  source_created_at?: string;
   currency_code: string;
   total_amount: number;
   subtotal_amount?: number;
@@ -142,6 +144,13 @@ export type ShopifyGraphqlOrderNode = {
     firstVisit?: ShopifyGraphqlCustomerVisit | null;
   } | null;
 };
+
+/** Shopify's order date as UTC ISO, or undefined when missing or unparseable. */
+export function normalizeShopifyOrderDate(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined;
+  const at = Date.parse(raw);
+  return Number.isFinite(at) ? new Date(at).toISOString() : undefined;
+}
 
 function parseMoney(value: string | number | null | undefined): number {
   if (typeof value === "number" && Number.isFinite(value)) return Math.max(0, value);
@@ -302,9 +311,11 @@ export function mapRestOrderToCreatedPayload(order: ShopifyRestOrder): ShopifyOr
     gateway: order.gateway,
     totalAmount: total_amount,
   });
+  const sourceCreatedAt = normalizeShopifyOrderDate(order.created_at);
   const base: ShopifyOrderJobPayload = {
     external_order_id: externalId,
     order_number: orderNumber,
+    ...(sourceCreatedAt ? { source_created_at: sourceCreatedAt } : {}),
     currency_code: (order.currency || "PEN").slice(0, 3).toUpperCase(),
     total_amount,
     subtotal_amount,
@@ -366,9 +377,11 @@ export function mapGraphqlOrderToEnqueue(
     paymentGatewayNames: node.paymentGatewayNames,
     totalAmount: total_amount,
   });
+  const sourceCreatedAt = normalizeShopifyOrderDate(node.createdAt);
   const base: ShopifyOrderJobPayload = {
     external_order_id: externalId,
     order_number: node.name.replace(/^#/, "").trim() || externalId,
+    ...(sourceCreatedAt ? { source_created_at: sourceCreatedAt } : {}),
     currency_code: (money?.currencyCode || "PEN").slice(0, 3).toUpperCase(),
     total_amount,
     subtotal_amount,

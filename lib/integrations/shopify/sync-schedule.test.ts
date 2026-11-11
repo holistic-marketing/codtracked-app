@@ -137,6 +137,21 @@ describe("initial 90-day import from the Shopify embed", () => {
     assert.match(source, /syncType: "backfill"/);
     assert.doesNotMatch(source, /syncType: "incremental"/);
     assert.equal((source.match(/shopify_initial_backfill_pending: true/g) ?? []).length >= 2, true);
-    assert.match(source, /await queueInitialBackfillIfMissing\(admin, existing\.data\.id\)/);
+    assert.match(source, /await queueInitialBackfillIfMissing\(admin, integration\)/);
+    // Shops imported with the older 90-day window re-import once when the embed opens.
+    assert.match(source, /shopify_backfill_version \?\? 1\) >= SHOPIFY_BACKFILL_VERSION/);
+  });
+
+  it("renews a broken token from the embed session instead of leaving the shop frozen", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    const source = readFileSync(
+      resolve(process.cwd(), "services/shopify-embed-install.service.ts"),
+      "utf8",
+    );
+    assert.match(source, /await healShopifyCredentials\(admin, \{ shop, sessionToken, store, integration \}\)/);
+    assert.match(source, /exchangeShopifySessionForOfflineToken\(shop, input\.sessionToken\)/);
+    // The plan re-read is not swallowed: the embed is told when Shopify could not be read.
+    assert.doesNotMatch(source, /syncShopifyAppPricingForAgencySafe/);
   });
 });

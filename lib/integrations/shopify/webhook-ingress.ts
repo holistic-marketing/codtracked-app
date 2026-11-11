@@ -1,6 +1,10 @@
 import "server-only";
 
 import { syncShopifyAppPricingForShop } from "@/lib/billing/shopify-subscription-sync";
+import {
+  SHOPIFY_APP_UNINSTALLED_TOPIC,
+  markShopifyAppUninstalled,
+} from "@/lib/integrations/shopify/app-uninstalled";
 import { isEncryptedSecretRef } from "@/lib/crypto/secret-box";
 import { enqueueRawEventAndJob } from "@/lib/jobs/enqueue";
 import { ensureShopifyAccessToken } from "@/lib/integrations/shopify/credentials";
@@ -83,6 +87,13 @@ export async function handleShopifyWebhookIngress(input: {
     const outcome = await syncShopifyAppPricingForShop({ shopDomain: shop });
     logger.info("shopify.webhook.app_subscription", { shop, outcome: outcome.kind });
     return { status: 200, body: { ok: true, billing: outcome.kind } };
+  }
+
+  // Uninstall: tokens are dead from now on; a reinstall exchanges a new one in the embed.
+  if (topic === SHOPIFY_APP_UNINSTALLED_TOPIC) {
+    const outcome = await markShopifyAppUninstalled({ shopDomain: shop });
+    logger.info("shopify.webhook.app_uninstalled", { shop, ...outcome });
+    return { status: 200, body: { ok: true, skipped: true, reason: "app_uninstalled" } };
   }
 
   const orderJobType = shopifyOrderWebhookJobType(topic);

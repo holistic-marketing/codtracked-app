@@ -21,8 +21,63 @@
     "gclid",
   ];
   var LANDING_KEY = "codtracked_landing";
+  var DEBUG_PARAM = "codtracked_debug";
   var syncTimer = null;
   var syncing = false;
+
+  function debugEnabled() {
+    try {
+      return new URLSearchParams(window.location.search).get(DEBUG_PARAM) === "1";
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function configText(attr, fallback) {
+    var el = document.getElementById("codtracked-attribution-config");
+    var value = el && el.getAttribute(attr);
+    return value && value.trim() ? value : fallback;
+  }
+
+  /**
+   * ?codtracked_debug=1 → small panel with what the embed captured, so a merchant
+   * (or App Review) can confirm it works on the live storefront. Shoppers never see it.
+   */
+  function renderDebugPanel(bag, saved) {
+    if (!debugEnabled() || !document.body) return;
+    var panel = document.getElementById("codtracked-attribution-debug");
+    if (!panel) {
+      panel = document.createElement("div");
+      panel.id = "codtracked-attribution-debug";
+      panel.setAttribute("role", "status");
+      panel.style.cssText =
+        "position:fixed;right:16px;bottom:16px;z-index:2147483000;max-width:min(360px,calc(100vw - 32px));" +
+        "padding:10px 12px;border-radius:10px;background:#111827;color:#fff;" +
+        "font:12px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.2);";
+      document.body.appendChild(panel);
+    }
+    var lines = [];
+    for (var i = 0; i < ATTR_KEYS.length; i++) {
+      var key = ATTR_KEYS[i];
+      if (bag && bag[key]) lines.push(key + " = " + bag[key]);
+    }
+    if (lines.length === 0) lines.push("—");
+    panel.textContent = "";
+    var title = document.createElement("strong");
+    title.textContent = configText("data-debug-title", "CODTracked attribution");
+    panel.appendChild(title);
+    for (var j = 0; j < lines.length; j++) {
+      var row = document.createElement("div");
+      row.textContent = lines[j];
+      panel.appendChild(row);
+    }
+    if (saved) {
+      var ok = document.createElement("div");
+      ok.style.marginTop = "4px";
+      ok.textContent = "✓ " + configText("data-debug-saved", "Saved to the cart");
+      panel.appendChild(ok);
+    }
+  }
 
   function analyticsAllowed() {
     // If UTMs are explicitly in the URL, always capture (ad click intent).
@@ -110,7 +165,11 @@
   function syncCartAttributes() {
     if (syncing || !analyticsAllowed()) return;
     var bag = currentBag();
-    if (!bag || !hasSignals(bag)) return;
+    if (!bag || !hasSignals(bag)) {
+      renderDebugPanel(bag, false);
+      return;
+    }
+    renderDebugPanel(bag, false);
 
     syncing = true;
     fetch("/cart.js", { credentials: "same-origin" })
@@ -137,13 +196,19 @@
             break;
           }
         }
-        if (!changed) return null;
+        if (!changed) {
+          renderDebugPanel(bag, true);
+          return null;
+        }
 
         return fetch("/cart/update.js", {
           method: "POST",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify({ attributes: merged }),
+        }).then(function (res) {
+          renderDebugPanel(bag, Boolean(res && res.ok));
+          return res;
         });
       })
       .catch(function () {

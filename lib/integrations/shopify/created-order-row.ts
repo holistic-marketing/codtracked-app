@@ -35,7 +35,8 @@ export function buildShopifyCreatedOrderInsert(input: {
     customer_id: input.customerId,
     external_order_id: data.external_order_id,
     order_number: data.order_number ?? data.external_order_id,
-    created_at_source: input.now,
+    // Shopify's order date when the payload has it; sync time only as a fallback.
+    created_at_source: data.source_created_at ?? input.now,
     currency_code: data.currency_code,
     subtotal_amount: data.subtotal_amount ?? Math.max(0, total - (data.shipping_amount ?? 0)),
     total_amount: total,

@@ -6,8 +6,13 @@ import {
   mapGraphqlOrderToEnqueue,
   mapRestOrderToCreatedPayload,
   mapRestOrderToUpdatedPayload,
+  normalizeShopifyOrderDate,
   shopifyGidToExternalId,
 } from "@/lib/integrations/shopify/map-order";
+import {
+  shopifyOrderCreatedPayloadSchema,
+  shopifyOrderUpdatedPayloadSchema,
+} from "@/lib/jobs/handlers/shopify-order-payload";
 import { verifyShopifyOAuthHmac, verifyShopifyWebhookHmac } from "@/lib/integrations/shopify/hmac";
 import { shopifyWebhookCallbackUri, summarizeShopifyWebhooks } from "@/lib/integrations/shopify/webhooks-meta";
 import {
@@ -253,6 +258,40 @@ describe("shopify order mapping", () => {
     assert.equal(item.payload.shipping_amount, 8);
     assert.equal(item.payload.subtotal_amount, 49.95);
     assert.equal(item.payload.total_amount, 57.95);
+  });
+
+  it("carries Shopify's order date so the app shows the same date as the Admin", () => {
+    const rest = mapRestOrderToCreatedPayload({
+      id: 2001,
+      name: "#2001",
+      currency: "PEN",
+      total_price: "10.00",
+      created_at: "2026-08-01T09:15:00-05:00",
+    });
+    assert.equal(rest.source_created_at, "2026-08-01T14:15:00.000Z");
+    assert.equal(
+      shopifyOrderCreatedPayloadSchema.parse(rest).source_created_at,
+      "2026-08-01T14:15:00.000Z",
+    );
+
+    const graphql = mapGraphqlOrderToEnqueue(
+      {
+        id: "gid://shopify/Order/2002",
+        name: "#2002",
+        createdAt: "2026-07-16T19:32:00Z",
+        updatedAt: "2026-07-20T10:00:00Z",
+        totalPriceSet: { shopMoney: { amount: "10.00", currencyCode: "PEN" } },
+      },
+      "updated",
+    );
+    assert.equal(graphql.payload.source_created_at, "2026-07-16T19:32:00.000Z");
+    assert.equal(
+      shopifyOrderUpdatedPayloadSchema.parse(graphql.payload).source_created_at,
+      "2026-07-16T19:32:00.000Z",
+    );
+
+    assert.equal(normalizeShopifyOrderDate("not a date"), undefined);
+    assert.equal(mapRestOrderToCreatedPayload({ id: 3, total_price: "1" }).source_created_at, undefined);
   });
 
   it("maps GraphQL shipping from shippingLines when sets are missing", () => {

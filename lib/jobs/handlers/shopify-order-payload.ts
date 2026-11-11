@@ -120,9 +120,13 @@ export const shopifyOrderAttributionFieldsSchema = {
   attribution: shopifyMappedAttributionSchema.optional(),
 };
 
+/** Shopify's own order date (createdAt / created_at), so the app shows the same date as the Admin. */
+export const shopifyOrderSourceCreatedAtSchema = z.string().datetime({ offset: true }).optional();
+
 export const shopifyOrderCreatedPayloadSchema = z.object({
   external_order_id: z.string().min(1).max(200),
   order_number: z.string().min(1).max(100).optional(),
+  source_created_at: shopifyOrderSourceCreatedAtSchema,
   currency_code: z.string().length(3).default("PEN"),
   total_amount: z.number().nonnegative().default(0),
   subtotal_amount: z.number().nonnegative().optional(),
@@ -140,6 +144,7 @@ export const shopifyOrderCreatedPayloadSchema = z.object({
 
 export const shopifyOrderUpdatedPayloadSchema = z.object({
   external_order_id: z.string().min(1).max(200),
+  source_created_at: shopifyOrderSourceCreatedAtSchema,
   order_status: z.enum(ORDER_STATUSES).optional(),
   total_amount: z.number().nonnegative().optional(),
   subtotal_amount: z.number().nonnegative().optional(),

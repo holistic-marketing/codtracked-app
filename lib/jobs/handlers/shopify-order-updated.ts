@@ -94,6 +94,7 @@ export const handleShopifyOrderUpdated: JobHandler = async ({
     shipping_city?: string;
     shipping_district?: string;
     shipping_postal_code?: string;
+    created_at_source?: string;
     metadata: Json;
   } = {
     metadata: {
@@ -109,6 +110,8 @@ export const handleShopifyOrderUpdated: JobHandler = async ({
       ...orderContactMetadataPatch(data.customer),
     } as Json,
   };
+  // Orders imported before the payload carried Shopify's date kept the sync time.
+  if (data.source_created_at) patch.created_at_source = data.source_created_at;
   if (
     data.order_status &&
     shouldApplyShopifyOrderStatus(

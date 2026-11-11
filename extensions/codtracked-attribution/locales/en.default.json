@@ -1,1 +1,7 @@
-{}
+{
+  "attribution_embed": {
+    "badge": "CODTracked · Attribution capture is on",
+    "debug_title": "CODTracked attribution",
+    "debug_saved": "Saved to the cart"
+  }
+}

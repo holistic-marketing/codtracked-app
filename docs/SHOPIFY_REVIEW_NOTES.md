@@ -5,37 +5,29 @@ Texto para pegar en Partner Dashboard → Distribución → **Testing instructio
 Antes de enviar:
 
 - Completa los campos `[…]`. No subas credenciales reales al repo.
-- Graba el screencast con los pasos 1–6. Shopify pide setup y funcionalidad completos (requisito 4.5).
-- Confirma que `FLIPY_EMBED_ORIGIN` en producción es un dominio de Flipy y no `*.vercel.app`.
-- La tienda de revisión ve todo lo que ve un merchant, incluida la recarga Flipy. No hay flags que oculten funciones a App Review.
+- Haz `shopify app deploy` para publicar la extensión de tema y el webhook `app/uninstalled`.
+- Graba el screencast con los pasos 1–7. Shopify pide setup y funcionalidad completos (requisito 4.5).
+- No enlaces sitios externos en las instrucciones: todo lo que App Review necesita está dentro del Admin.
+- Historial de pedidos: con `read_orders` Shopify solo comparte los últimos 60 días. Si la tienda de revisión tiene pedidos más antiguos, pide `read_all_orders` en Partner Dashboard (API access) y añádelo a `scopes` en `shopify.app.toml` antes de reenviar. Si no, deja la frase marcada abajo.
 
 ---
 
 ## Testing instructions (paste below)
 
 **What CODTracked does**
-CODTracked syncs a store's cash-on-delivery (COD) orders and tracks them through confirmation, delivery and cash collection. The app requests read-only scopes (`read_orders`, `read_customers`, `read_products`, `read_fulfillments`, `read_locations`). It never creates transactions or marks orders as paid in Shopify.
-
-**Test store and credentials**
-- Development store: `[store].myshopify.com`
-- CODTracked console login (optional, for step 6): `[email]` / `[password]`
-- Flipy test account linked to the store: `[email]` (balance preloaded: `[amount]`)
+CODTracked syncs a store's orders and tracks cash-on-delivery (COD) orders through delivery and cash collection, and shows which ad channel and campaign brought each order. The app requests read-only scopes. It never creates transactions or marks orders as paid in Shopify. Everything below happens inside the Shopify admin; there is no external website or sign-up.
 
 **Steps**
-1. Install the app. It opens embedded at `/embed` in the Shopify admin and links the store automatically. No external sign-up is required.
-2. **Billing:** CODTracked has no free plan. The embedded page asks you to choose a plan; "Choose plan" opens Shopify's hosted pricing page (Shopify App Pricing). Plans are marked free for partners and developers, so you can select one on the development store without being charged. All CODTracked charges are billed on the merchant's Shopify invoice, and plans (Starter, Growth, Scale) can be upgraded, downgraded or cancelled from that same Shopify page without contacting support.
-3. After the plan is approved, the embedded page shows the store's synced orders and the current plan.
-4. **Theme app embed (attribution):** Online Store → Themes → Customize → App embeds → enable "CODTracked attribution" → Save.
-5. **Flipy logistics (optional):** see the section below.
-6. **Web console (optional):** `https://cod.codtracked.com` shows extra reports for the same store. For stores that installed from Shopify, plan changes in the console also redirect to Shopify's pricing page; there is no other checkout.
-
-**About Flipy (third-party courier)**
-Flipy is an independent last-mile courier with its own merchants and its own app. Connecting Flipy is optional, included in every CODTracked plan at no extra charge. The merchant has their own Flipy account and wallet, which they use to pay Flipy for deliveries.
-
-- CODTracked shows the merchant's Flipy balance and can create Flipy shipments for COD orders.
-- "Top up in Flipy" opens Flipy's own page (`[flipy domain]`) in the top window. Payment is collected by Flipy for Flipy's delivery service. The card form is not inside the embedded app.
-- CODTracked does not charge for, and receives no commission or share of, Flipy top-ups or deliveries. These are not app charges.
-- `[Optional, keep if you choose to disclose:]` CODTracked and Flipy share the same owner, and they operate as separate products with separate customers.
+1. **Install.** The app opens embedded in the admin and links the store automatically. The app UI is in Spanish. Its pages appear in the left sidebar under CODTracked and as tabs at the top of the app: **Inicio** (home), **Pedidos** (orders), **Contra entrega** (cash on delivery), **Atribución y ROAS** and **Plan**.
+2. **Choose a plan.** CODTracked has no free plan. "Elegir plan" (choose plan) opens Shopify's hosted pricing page (Shopify App Pricing). Plans are free for partners and development stores, so no real charge is made. All charges appear on the merchant's Shopify invoice.
+3. **Change plan.** Open **Plan** → "Cambiar o cancelar plan" (change or cancel plan) → pick another plan (Starter, Growth or Scale) on Shopify's page and approve it. You return to the app, which confirms the new plan with Shopify within a few seconds and shows it on the plan card. Upgrades, downgrades and cancellations never need support or a reinstall.
+4. **Orders.** **Pedidos** lists every synced order (25 per page, with next/previous), with Shopify's order date, status, payment type (COD or paid online), channel and total. New orders arrive through webhooks within a minute. `[Keep only without read_all_orders:]` Shopify shares the last 60 days of orders with the app; older orders are not imported, and the page says so.
+5. **Cash on delivery.** **Contra entrega** shows COD vs prepaid orders, cash still to collect, cash collected, delivered and returned orders, delivery rate and a breakdown by status, for the last 30 days, 90 days or all history.
+6. **Attribution (theme app embed).** On **Inicio** or **Atribución y ROAS**, click "Activar en el editor de temas" (activate in theme editor). The theme editor opens on App embeds with "Attribution capture" ("Captura de atribución") selected; turn it on and save. In the editor the store shows the label "CODTracked · Attribution capture is on" (Spanish stores: "Captura de atribución activa"). The embed is invisible to shoppers: it only saves UTM parameters and click IDs to the cart. To see it work on the live store, open any page with `?utm_source=facebook&utm_campaign=review-test&codtracked_debug=1`: a small panel lists the captured values and "Saved to the cart". Place an order from that session; once it syncs, **Atribución y ROAS** shows it under "Meta · facebook" and the campaign "review-test".
+7. **ROAS.** ROAS compares ad spend from a connected Meta Ads or TikTok Ads account with the revenue of the orders attributed to it, and also the delivered-only ROAS that matters for COD. Without a connected ad account the page explains this and still shows sales by channel and campaign.
 
 **Uninstall / reinstall**
-Uninstalling cancels the plan through Shopify App Pricing. Reinstalling opens `/embed` again and asks for plan approval through Shopify.
+Uninstalling cancels the plan through Shopify App Pricing and closes the store connection. Reinstalling opens the app again, reconnects the store with a new token, re-imports its orders and asks for plan approval through Shopify.
+
+**About Flipy (third-party courier)**
+Flipy is an independent last-mile courier with its own app and merchants. It is optional and not part of the embedded app, so it does not need to be tested. CODTracked does not charge for, and receives no commission from, Flipy deliveries or top-ups; those are paid to Flipy on Flipy's own site.

@@ -69,14 +69,14 @@ El embed no gana un enlace “continúa en cod…”. Quien solo usa la app se q
 
 ## 3. Qué permanece en cada superficie
 
-**App (`app.codtracked.com`)** — no añadir pantallas de métricas ni de pago:
+**App (`app.codtracked.com`)** — sin pantallas de pago propias (el plan se cobra en Shopify App Pricing). Desde noviembre de 2026 el embed sí incluye las funciones principales, porque App Review exige que se puedan probar dentro del Admin (requisito 2.1.1): Inicio, Pedidos, Contra entrega, Atribución y ROAS, y Plan, con navegación de App Bridge.
 
-- `app/embed/**`
-- `components/shopify/ShopifyEmbeddedApp.tsx`
+- `app/embed/**` (una ruta por sección)
+- `components/shopify/ShopifyEmbeddedApp.tsx` y `components/shopify/embed/**`
 - `app/api/integrations/shopify/**`
 - `services/shopify-embed-install.service.ts`
-- `lib/integrations/shopify/embed-home.ts`
-- webhooks y `public/shopify/codtracked-attribution.js`
+- `lib/integrations/shopify/embed-home.ts`, `embed-views.ts`, `embed-metrics.ts`
+- webhooks (incluido `app/uninstalled`) y `public/shopify/codtracked-attribution.js`
 
 **Producto (`cod.codtracked.com`)** — mismas rutas, otro host:
 

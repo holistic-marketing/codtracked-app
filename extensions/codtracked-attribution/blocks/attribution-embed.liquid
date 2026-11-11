@@ -2,12 +2,33 @@
   CODTracked App Embed — capture UTM / click IDs into cart attributes.
   Merchant onboarding: Theme editor → App embeds → enable this embed → Save.
   Defaults to off after install (Shopify App Store theme extension requirement).
+
+  Shoppers see nothing: the embed only saves attribution on the cart.
+  In the theme editor it shows a small label so the merchant can tell it is on.
+  On the storefront, add ?codtracked_debug=1 to a URL to see what it captured.
 {% endcomment %}
+
+<div
+  id="codtracked-attribution-config"
+  hidden
+  data-debug-title="{{ 'attribution_embed.debug_title' | t | escape }}"
+  data-debug-saved="{{ 'attribution_embed.debug_saved' | t | escape }}"
+></div>
+
+{% if request.design_mode %}
+  <div
+    class="codtracked-attribution-badge"
+    role="status"
+    style="position:fixed;left:16px;bottom:16px;z-index:2147483000;max-width:calc(100vw - 32px);padding:8px 12px;border-radius:999px;background:#111827;color:#fff;font:500 12px/1.4 system-ui,-apple-system,'Segoe UI',sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.18);pointer-events:none;"
+  >
+    {{ 'attribution_embed.badge' | t }}
+  </div>
+{% endif %}
 
 {% schema %}
 {
   "name": "t:name.attribution-embed.name",
-  "target": "head",
+  "target": "body",
   "javascript": "codtracked-attribution.js",
   "settings": []
 }

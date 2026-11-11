@@ -70,6 +70,7 @@ import {
 } from "@/lib/integrations/shopify/credentials";
 import { unregisterShopifyAttributionScriptTag } from "@/lib/integrations/shopify/script-tags";
 import { unregisterShopifyOrderWebhooks } from "@/lib/integrations/shopify/webhooks-register";
+import { SHOPIFY_BACKFILL_VERSION } from "@/lib/integrations/shopify/sync-schedule";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type {
   IntegrationHealthCheckRow,
@@ -1737,6 +1738,7 @@ async function runSync(
                   ...prevMeta,
                   shopify_initial_backfill_pending: false,
                   shopify_initial_backfill_done: true,
+                  shopify_backfill_version: SHOPIFY_BACKFILL_VERSION,
                 } as Json,
               }
             : {}),

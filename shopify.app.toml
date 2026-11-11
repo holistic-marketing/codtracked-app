@@ -28,6 +28,12 @@ api_version = "2026-07"
 topics = ["app_subscriptions/update"]
 uri = "https://app.codtracked.com/api/integrations/shopify/webhooks"
 
+# Uninstall revokes the shop token: mark the connection revoked so a reinstall
+# exchanges a fresh token instead of reusing dead credentials.
+[[webhooks.subscriptions]]
+topics = ["app/uninstalled"]
+uri = "https://app.codtracked.com/api/integrations/shopify/webhooks"
+
 # Mandatory App Store / GDPR compliance webhooks (same HTTPS receiver as order webhooks).
 # Absolute URIs: a relative path would be built under application_url (/embed/...) and 404.
 # Deploy with: shopify app deploy

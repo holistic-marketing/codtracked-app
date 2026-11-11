@@ -2,6 +2,12 @@
 
 export const SHOPIFY_SYNC_INTERVAL_MS = 8 * 60 * 60 * 1000; // 8h webhook catch-up
 
+/**
+ * Bump when the historical import widens. v1 pulled 90 days; v2 pulls every
+ * order Shopify shares. Shops on an older version re-import when the embed opens.
+ */
+export const SHOPIFY_BACKFILL_VERSION = 2;
+
 export function lastShopifySyncAttemptAt(integration: {
   last_success_at: string | null;
   last_error_at: string | null;

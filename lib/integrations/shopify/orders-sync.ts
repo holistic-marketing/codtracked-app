@@ -15,12 +15,15 @@ type OrdersQueryData = {
 };
 
 const PAGE_SIZE = 50;
-const MAX_PAGES_HISTORICAL = 5;
+const MAX_PAGES_HISTORICAL = 20;
 const MAX_PAGES_INCREMENTAL = 2;
 
 /**
  * Pull recent/historical orders and build live enqueue specs.
- * Incremental: last 7 days. Historical: last 90 days (capped pages).
+ * Incremental: orders updated in the last 7 days.
+ * Historical: every order Shopify shares with the app (no date filter, up to
+ * 1,000 orders). With `read_orders` Shopify itself limits that to the last
+ * 60 days; with `read_all_orders` it is the whole history.
  */
 export async function fetchShopifyOrdersForSync(input: {
   shop: string;
@@ -32,9 +35,8 @@ export async function fetchShopifyOrdersForSync(input: {
   nextCursor: string | null;
   processed: number;
 }> {
-  const days = input.kind === "historical" ? 90 : 7;
-  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  const queryFilter = `updated_at:>=${since}`;
+  const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const queryFilter = input.kind === "historical" ? null : `updated_at:>=${since}`;
   const maxPages = input.kind === "historical" ? MAX_PAGES_HISTORICAL : MAX_PAGES_INCREMENTAL;
 
   const enqueues: ProviderSyncEnqueueItem[] = [];
