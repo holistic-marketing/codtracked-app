@@ -20,7 +20,13 @@ import {
 import {
   acknowledgeShopifyPrivacyWebhook,
   isShopifyPrivacyTopic,
+  parseShopifyPrivacyRequest,
 } from "@/lib/integrations/shopify/privacy-webhooks";
+import {
+  recordShopifyCustomerDataRequest,
+  redactShopifyCustomer,
+  redactShopifyShop,
+} from "@/lib/integrations/shopify/privacy-redact";
 import {
   shopifyOrderWebhookIdempotencyKey,
   shopifyOrderWebhookJobType,
@@ -57,21 +63,41 @@ export async function handleShopifyWebhookIngress(input: {
 
   const topic = (input.topicHeader ?? "").toLowerCase();
 
-  // GDPR / App Store compliance — HMAC already OK; always 200 + structured log (no DB wipe here).
+  // GDPR / App Store compliance — HMAC already OK. Redact or record, then 200;
+  // a failure answers 500 so Shopify retries (every step is idempotent).
   if (isShopifyPrivacyTopic(topic)) {
+    const request = parseShopifyPrivacyRequest(input.rawBody);
     let shop: string | null = null;
     try {
-      shop = assertShopifyShopDomain(input.shopHeader ?? "");
+      shop = assertShopifyShopDomain(input.shopHeader ?? request.shopDomain ?? "");
     } catch {
       const raw = (input.shopHeader ?? "").trim();
       shop = raw.length > 0 ? raw : null;
     }
-    return acknowledgeShopifyPrivacyWebhook({
+    const ack = acknowledgeShopifyPrivacyWebhook({
       topic,
       shop,
       webhookId: input.webhookIdHeader?.trim() || null,
       rawBody: input.rawBody,
     });
+    if (!shop || !/\.myshopify\.com$/.test(shop)) return ack;
+    try {
+      const outcome =
+        topic === "customers/redact"
+          ? await redactShopifyCustomer(shop, request)
+          : topic === "shop/redact"
+            ? await redactShopifyShop(shop)
+            : await recordShopifyCustomerDataRequest(shop, request);
+      logger.info("shopify.webhook.privacy_done", { topic, shop, ...outcome });
+      return { status: 200, body: { ...ack.body, ...outcome } };
+    } catch (error) {
+      logger.error("shopify.webhook.privacy_failed", {
+        topic,
+        shop,
+        error: error instanceof Error ? error.message.slice(0, 300) : String(error),
+      });
+      return { status: 500, body: { error: "No se pudo procesar la solicitud de privacidad." } };
+    }
   }
 
   let shop: string;
@@ -157,7 +183,10 @@ export async function handleShopifyWebhookIngress(input: {
   // Near-realtime: if REST webhook lacks UTMs, pull GraphQL journey/attrs before enqueue.
   if (!payload.attribution?.has_attribution) {
     try {
-      const accessToken = await ensureShopifyAccessToken(admin, integration, shop);
+      // Short wait only: the webhook must ACK quickly; the job worker retries enrichment.
+      const accessToken = await ensureShopifyAccessToken(admin, integration, shop, {
+        maxWaitMs: 1500,
+      });
       const enrich = await enrichShopifyOrderAttribution({
         shop,
         accessToken,

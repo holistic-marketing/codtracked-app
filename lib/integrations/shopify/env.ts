@@ -13,9 +13,8 @@ const shopifyEnvSchema = z.object({
     .string()
     .trim()
     .min(1)
-    .default(
-      "read_orders,read_customers,read_products,read_fulfillments,read_locations,write_script_tags",
-    ),
+    // Must match `scopes` in shopify.app.toml (managed install grants those).
+    .default("read_customers,read_fulfillments,read_locations,read_orders,read_products"),
 });
 
 export type ShopifyEnv = {

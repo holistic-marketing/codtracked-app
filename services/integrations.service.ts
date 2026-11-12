@@ -68,7 +68,6 @@ import {
   ensureShopifyAccessToken,
   unpackShopifyCredentials,
 } from "@/lib/integrations/shopify/credentials";
-import { unregisterShopifyAttributionScriptTag } from "@/lib/integrations/shopify/script-tags";
 import { unregisterShopifyOrderWebhooks } from "@/lib/integrations/shopify/webhooks-register";
 import { SHOPIFY_BACKFILL_VERSION } from "@/lib/integrations/shopify/sync-schedule";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -548,7 +547,7 @@ export async function disconnect(
       ? { ...(existing.metadata as Record<string, unknown>) }
       : {}
   ) as Record<string, unknown>;
-  let settings = (
+  const settings = (
     existing.settings && typeof existing.settings === "object" && !Array.isArray(existing.settings)
       ? { ...(existing.settings as Record<string, unknown>) }
       : {}
@@ -570,33 +569,6 @@ export async function disconnect(
             unregister_results: unregistration.results,
           },
         };
-        try {
-          const scriptUnreg = await unregisterShopifyAttributionScriptTag(shop, accessToken);
-          metadata = {
-            ...metadata,
-            attribution_script_tag: {
-              unregistered_at: now,
-              src: scriptUnreg.src,
-              unregister_results: scriptUnreg.results,
-            },
-          };
-        } catch (scriptErr) {
-          metadata = {
-            ...metadata,
-            attribution_script_tag: {
-              ...(typeof metadata.attribution_script_tag === "object" &&
-              metadata.attribution_script_tag &&
-              !Array.isArray(metadata.attribution_script_tag)
-                ? (metadata.attribution_script_tag as Record<string, unknown>)
-                : {}),
-              unregistered_at: now,
-              error:
-                scriptErr instanceof Error
-                  ? scriptErr.message.slice(0, 300)
-                  : "No se pudo desregistrar ScriptTag de atribución.",
-            },
-          };
-        }
       } catch (err) {
         metadata = {
           ...metadata,

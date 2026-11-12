@@ -19,6 +19,7 @@ import {
 import { fetchShopifyShopInfo } from "@/lib/integrations/shopify/admin-api";
 import {
   ensureShopifyAccessToken,
+  SHOPIFY_TOKEN_REFRESH_LOCK_KEY,
   packShopifyCredentials,
 } from "@/lib/integrations/shopify/credentials";
 import { assertShopifyShopDomain } from "@/lib/integrations/shopify/domain";
@@ -158,12 +159,14 @@ async function healShopifyCredentials(
     access_token_expires_at: token.access_token_expires_at,
     refresh_token_expires_at: token.refresh_token_expires_at,
   });
-  const settings = {
+  const settings: Record<string, unknown> = {
     ...asRecord(integration?.settings),
     shop_domain: shop,
     shopify_token_expiring: Boolean(token.expiring),
     shopify_access_token_expires_at: token.access_token_expires_at ?? null,
   };
+  // New credentials replace whatever a stuck refresh held.
+  delete settings[SHOPIFY_TOKEN_REFRESH_LOCK_KEY];
   const row = {
     status: "connected" as const,
     secret_reference: secretRef,

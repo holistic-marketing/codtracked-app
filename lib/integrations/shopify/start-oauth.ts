@@ -9,17 +9,49 @@ import { getShopifyEnv } from "@/lib/integrations/shopify/env";
 import { buildShopifyAuthorizeUrl } from "@/lib/integrations/shopify/oauth";
 import { extractRequestOrigin } from "@/lib/integrations/shopify/oauth-return-origin";
 import { createShopifyOAuthState } from "@/lib/integrations/shopify/oauth-state";
+import { createClient } from "@/lib/supabase/server";
 import { getAccessibleStores } from "@/lib/tenant/get-accessible-stores";
+
+/**
+ * Shop domain already linked to a store: integration settings, then metadata
+ * (kept after a disconnect), then the store row. Never typed by the merchant.
+ */
+async function linkedShopDomainForStore(storeId: string): Promise<string | null> {
+  const client = await createClient();
+  const integration = await client
+    .from("integrations")
+    .select("settings, metadata")
+    .eq("store_id", storeId)
+    .eq("provider", "shopify")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const settings = integration.data?.settings as { shop_domain?: string } | null | undefined;
+  const metadata = integration.data?.metadata as { shop_domain?: string } | null | undefined;
+  if (settings?.shop_domain) return settings.shop_domain;
+  if (metadata?.shop_domain) return metadata.shop_domain;
+
+  const store = await client
+    .from("stores")
+    .select("shopify_shop_domain")
+    .eq("id", storeId)
+    .maybeSingle();
+  return store.data?.shopify_shop_domain ?? null;
+}
 
 /**
  * Starts Shopify OAuth for a store. Auth + integrations.manage only — no billing gates.
  * On success redirects to Shopify authorize URL; errors return to integrations/shopify
  * (never /billing or Stripe). See docs/SHOPIFY_APP_PRICING.md.
+ *
+ * `shopRaw` only comes from a Shopify redirect (legacy install URL). The console
+ * omits it and re-authorizes the shop already linked to the store: Shopify does
+ * not allow asking the merchant to type a myshopify.com domain.
  */
 export async function startShopifyOAuth(input: {
   agencySlug: string;
   storeSlug: string;
-  shopRaw: string;
+  shopRaw?: string;
   requestUrl: string;
 }): Promise<Response> {
   getShopifyEnv(); // validate config early
@@ -46,7 +78,20 @@ export async function startShopifyOAuth(input: {
 
   let shop: string;
   try {
-    shop = assertShopifyShopDomain(input.shopRaw);
+    const raw = input.shopRaw?.trim() || (await linkedShopDomainForStore(match.storeId));
+    if (!raw) {
+      return Response.redirect(
+        new URL(
+          shopifyIntegrationsReturnUrl(input.agencySlug, input.storeSlug, {
+            shopify_error:
+              "Esta tienda no tiene una tienda Shopify vinculada. Instala CODTracked desde la Shopify App Store y ábrela desde el Admin de Shopify.",
+          }),
+          input.requestUrl,
+        ),
+        302,
+      );
+    }
+    shop = assertShopifyShopDomain(raw);
   } catch (err) {
     return Response.json(
       { error: err instanceof Error ? err.message : "Dominio Shopify inválido." },

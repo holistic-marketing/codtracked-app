@@ -9,7 +9,6 @@ import {
 import { assertShopifyShopDomain } from "@/lib/integrations/shopify/domain";
 import { exchangeShopifyAccessToken } from "@/lib/integrations/shopify/oauth";
 import type { ShopifyOAuthStatePayload } from "@/lib/integrations/shopify/oauth-state";
-import { registerShopifyAttributionScriptTag } from "@/lib/integrations/shopify/script-tags";
 import { registerShopifyOrderWebhooks } from "@/lib/integrations/shopify/webhooks-register";
 import { syncShopifyAppPricingForAgencySafe } from "@/lib/billing/shopify-subscription-sync";
 import { throwQueryError, type DatabaseClient } from "@/services/_shared";
@@ -159,47 +158,7 @@ export async function completeShopifyOAuth(
     if (!patched.error && patched.data) row = patched.data;
   }
 
-  // Auto-install storefront UTM capture (ScriptTag → content_for_header). Soft-fail.
-  try {
-    const scriptTag = await registerShopifyAttributionScriptTag(shop, token.access_token);
-    const scriptMeta = {
-      ...asMetaRecord(row.metadata),
-      mode: "live",
-      shop_domain: shop,
-      attribution_script_tag: {
-        registered_at: new Date().toISOString(),
-        ...scriptTag,
-      },
-    } as Json;
-    const patched = await client
-      .from("integrations")
-      .update({ metadata: scriptMeta })
-      .eq("id", row.id)
-      .eq("store_id", input.state.storeId)
-      .select()
-      .single();
-    throwQueryError(patched.error);
-    if (patched.data) row = patched.data;
-  } catch (err) {
-    const scriptMeta = {
-      ...asMetaRecord(row.metadata),
-      mode: "live",
-      shop_domain: shop,
-      attribution_script_tag: {
-        registered_at: new Date().toISOString(),
-        ok: false,
-        error: err instanceof Error ? err.message.slice(0, 300) : "script_tag_register_failed",
-      },
-    } as Json;
-    const patched = await client
-      .from("integrations")
-      .update({ metadata: scriptMeta })
-      .eq("id", row.id)
-      .eq("store_id", input.state.storeId)
-      .select()
-      .single();
-    if (!patched.error && patched.data) row = patched.data;
-  }
+  // Attribution capture is the theme app embed (extensions/codtracked-attribution); no ScriptTag.
 
   await syncShopifyAppPricingForAgencySafe({
     agencyId: input.state.agencyId,

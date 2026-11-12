@@ -1,6 +1,6 @@
 /**
  * Merchant-facing onboarding for storefront UTM attribution.
- * Primary path: Theme App Extension (App Embed). ScriptTag is a secondary fallback.
+ * The only capture path is the Theme App Extension (App Embed); no ScriptTag.
  */
 
 export function ShopifyAttributionOnboarding({
@@ -57,17 +57,11 @@ export function ShopifyAttributionOnboarding({
       </div>
 
       {connected ? (
-        <div className="space-y-1.5">
-          <p className="text-[12px] font-medium text-text-primary">Respaldo automático (ScriptTag)</p>
-          <p className="text-[12.5px] leading-relaxed text-text-secondary">
-            Al conectar o reautorizar, CODTracked también puede registrar un ScriptTag que carga el
-            mismo script de atribución. El{" "}
-            <span className="font-medium text-text-primary">App Embed</span> es el camino preferido
-            para App Store y temas modernos; si ya pegaste un snippet en{" "}
-            <code className="text-text-primary">theme.liquid</code>, puedes quitarlo para evitar
-            duplicados.
-          </p>
-        </div>
+        <p className="text-[12.5px] leading-relaxed text-text-secondary">
+          Si antes pegaste un snippet de atribución en{" "}
+          <code className="text-text-primary">theme.liquid</code>, quítalo para evitar datos
+          duplicados: el App Embed ya captura UTMs y click IDs.
+        </p>
       ) : (
         <p className="text-[12.5px] leading-relaxed text-text-secondary">
           Después de conectar la tienda, completa el App Embed. Sin ese paso, la sync de pedidos

@@ -60,6 +60,63 @@ export function summarizeShopifyPrivacyPayload(rawBody: string): ShopifyPrivacyP
   }
 }
 
+/** What a compliance webhook asks for, with Shopify ids as strings (as stored in CODTracked). */
+export type ShopifyPrivacyRequest = {
+  shopDomain: string | null;
+  customerId: string | null;
+  customerEmail: string | null;
+  customerPhone: string | null;
+  orderIds: string[];
+  dataRequestId: string | null;
+};
+
+function idString(value: unknown): string | null {
+  if (typeof value === "number" && Number.isFinite(value)) return String(Math.trunc(value));
+  if (typeof value === "string" && value.trim()) {
+    const trimmed = value.trim();
+    const gid = /\/(\d+)$/.exec(trimmed);
+    return gid?.[1] ?? trimmed;
+  }
+  return null;
+}
+
+function textOrNull(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+/** Parse a customers/redact, customers/data_request or shop/redact body. */
+export function parseShopifyPrivacyRequest(rawBody: string): ShopifyPrivacyRequest {
+  let json: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(rawBody) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      json = parsed as Record<string, unknown>;
+    }
+  } catch {
+    /* empty request */
+  }
+  const customer =
+    json.customer && typeof json.customer === "object" && !Array.isArray(json.customer)
+      ? (json.customer as Record<string, unknown>)
+      : {};
+  const dataRequest =
+    json.data_request && typeof json.data_request === "object" && !Array.isArray(json.data_request)
+      ? (json.data_request as Record<string, unknown>)
+      : {};
+  const orders = [
+    ...(Array.isArray(json.orders_to_redact) ? json.orders_to_redact : []),
+    ...(Array.isArray(json.orders_requested) ? json.orders_requested : []),
+  ];
+  return {
+    shopDomain: textOrNull(json.shop_domain)?.toLowerCase() ?? null,
+    customerId: idString(customer.id),
+    customerEmail: textOrNull(customer.email)?.toLowerCase() ?? null,
+    customerPhone: textOrNull(customer.phone),
+    orderIds: [...new Set(orders.map(idString).filter((id): id is string => Boolean(id)))],
+    dataRequestId: idString(dataRequest.id),
+  };
+}
+
 /**
  * Acknowledge GDPR compliance webhook: HMAC already verified by caller.
  * Always returns 200. Logs safe metadata for Partner/Vercel proof.

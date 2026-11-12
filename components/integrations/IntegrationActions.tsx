@@ -71,13 +71,12 @@ export function IntegrationActions({
     setMessage(null);
     const shop = liveReconnectShop.trim();
     if (!shop) {
-      setError("Falta el dominio de la tienda. Usa el formulario OAuth para reconectar.");
+      setError("Esta tienda no tiene una tienda Shopify vinculada. Instala CODTracked desde Shopify.");
       return;
     }
     const url = new URL("/api/integrations/shopify/connect", window.location.origin);
     url.searchParams.set("agencySlug", agencySlug);
     url.searchParams.set("storeSlug", storeSlug);
-    url.searchParams.set("shop", shop);
     startTransition(() => {
       window.location.href = url.toString();
     });

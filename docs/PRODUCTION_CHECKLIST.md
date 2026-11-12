@@ -29,7 +29,7 @@ Criterio: verificado en código + cierre explícito de integraciones por product
 
 - [ ] UNIQUE constraints post-auditoría Shopify (`scripts/audit-shopify-sprints-a-d-migrations.sql`)
 - [ ] Hierarchy campaigns live (hoy puede existir seed mock para demos de Attribution/Campañas)
-- [ ] Theme App Extension (`codtracked-attribution` App Embed) con onboarding en Integraciones → Shopify; preferida frente a ScriptTag solo
+- [ ] Theme App Extension (`codtracked-attribution` App Embed) con onboarding en Integraciones → Shopify; (único método de captura; sin ScriptTag)
 - [ ] Enviame / `custom_carrier` live (solo si el cliente no usa Envia)
 
 ---
@@ -64,7 +64,7 @@ Criterio: verificado en código + cierre explícito de integraciones por product
 - [ ] Privacy export real + wipe al aprobar borrado
 - [ ] App Store listing ES + privacy policy + onboarding &lt;10 min
 - [ ] **App Store billing:** Shopify App Pricing para merchants del Store. Correr `npm run smoke:app-pricing` + checklist fase 5 en [SHOPIFY_APP_PRICING.md](./SHOPIFY_APP_PRICING.md) / [APP_STORE_BILLING_EXTERNAL.md](./APP_STORE_BILLING_EXTERNAL.md). Stripe solo legado/off-platform.
-- [ ] Webhooks / ScriptTag alcanzables sin Deployment Protection login
+- [ ] Webhooks alcanzables sin Deployment Protection login
 
 ---
 

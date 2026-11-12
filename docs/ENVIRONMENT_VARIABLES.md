@@ -23,9 +23,8 @@ Copy `.env.example` to `.env.local` for local development. Do not commit real cr
 | `SHOPIFY_APP_URL` | Server only | Public app base URL (defaults to `NEXT_PUBLIC_APP_URL`). |
 | `SHOPIFY_REDIRECT_URI` | Server only | OAuth callback URL (defaults to `{APP_URL}/api/integrations/shopify/callback`). |
 | `SHOPIFY_API_VERSION` | Server only | Admin API version, e.g. `2026-07`. |
-| `SHOPIFY_SCOPES` | Server only | Comma-separated OAuth scopes. Include `write_script_tags` to auto-install storefront UTM ScriptTag on connect. |
+| `SHOPIFY_SCOPES` | Server only | Comma-separated OAuth scopes for console re-authorization. Must match `scopes` in `shopify.app.toml` (default does). Do not add `write_script_tags`: storefront capture is the theme app embed only. |
 | `SHOPIFY_APP_URL` webhook path | — | Live order webhooks POST to `{SHOPIFY_APP_URL}/api/integrations/shopify/webhooks`. |
-| `SHOPIFY_APP_URL` attribution script | — | ScriptTag src `{SHOPIFY_APP_URL}/shopify/codtracked-attribution.js` must be publicly reachable (no Vercel Deployment Protection login). |
 | `ALLOW_JOB_WORKER` | Server / CLI only | Must be `true` to run `scripts/process-jobs.ts`. Cron endpoint uses secrets below instead. |
 | `SETTLEMENT_CSV_BUCKET` | Server only | Optional Supabase Storage bucket for CSV path metadata. If unset, Sprint 5 import processes rows server-side without storing the file body. |
 | `ALLOW_DEMO_SEED` | Seed CLI only | Must be `true` to run `npm run seed:demo`. |
