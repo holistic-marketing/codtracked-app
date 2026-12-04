@@ -8,6 +8,7 @@ import type {
   ShopifyEmbedViewData,
   ShopifyEmbedViewName,
 } from "@/lib/integrations/shopify/embed-types";
+import { embedPlanChange } from "@/lib/billing/embed-plan-state";
 import { shopifyHandleToPlanCode } from "@/lib/billing/shopify-plans";
 import { isEncryptedSecretRef } from "@/lib/crypto/secret-box";
 import type { EmbedRange } from "@/lib/integrations/shopify/embed-metrics";
@@ -449,11 +450,8 @@ function planChangeFor(
   planHandle: string | null | undefined,
   home: ShopifyEmbedHome,
 ): ShopifyEmbedPlanChange | null {
-  const handle = planHandle?.trim();
-  if (!handle) return null;
-  const planCode = shopifyHandleToPlanCode(handle);
-  const active = home.billing.status === "active" || home.billing.status === "trialing";
-  return { handle, planCode, applied: Boolean(planCode) && active && home.billing.planCode === planCode };
+  // A downgrade Shopify applies at the end of the cycle counts as confirmed once it is pending.
+  return embedPlanChange(planHandle, home.billing, (handle) => shopifyHandleToPlanCode(handle));
 }
 
 /**

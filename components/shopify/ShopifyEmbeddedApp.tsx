@@ -226,6 +226,14 @@ export function ShopifyEmbeddedApp({
 
   const planNotice = (() => {
     if (!ready) return null;
+    if (planChange?.applied && planChange.deferred) {
+      return (
+        <Notice>
+          Listo: Shopify confirmó el cambio a {billing?.pendingPlanName ?? planChange.handle}. Empieza al final de
+          tu ciclo de facturación; hasta entonces sigues con {billing?.planName ?? "tu plan actual"}.
+        </Notice>
+      );
+    }
     if (planChange?.applied) {
       return <Notice>Listo: tu plan ahora es {billing?.planName ?? planChange.handle}. El cargo aparece en tu factura de Shopify.</Notice>;
     }
@@ -257,6 +265,9 @@ export function ShopifyEmbeddedApp({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-sm font-medium text-text-primary">{billing.statusLabel}</p>
+            {billing.changeNote ? (
+              <p className="mt-1 text-[12px] font-medium leading-relaxed text-text-primary">{billing.changeNote}</p>
+            ) : null}
             <p className="mt-1 text-[12px] leading-relaxed text-text-secondary">{billing.billingNote}</p>
           </div>
           <div className="flex shrink-0 flex-col items-stretch gap-2">

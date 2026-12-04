@@ -32,6 +32,10 @@ Copy `.env.example` to `.env.local` for local development. Do not commit real cr
 | `DEMO_STORE_ID` | Seed CLI only | Target store UUID (must belong to agency). |
 | `BILLING_PROVIDER` | Server only | `demo` (default, local) or `shopify` (App Pricing, prod). `stripe` is retired: agencies resolve to Shopify App Pricing. Independent of `INTEGRATION_MODE`. See [SHOPIFY_APP_PRICING.md](./SHOPIFY_APP_PRICING.md). |
 | `SHOPIFY_APP_HANDLE` | Server only | App handle for hosted plan URLs (`admin.shopify.com/.../charges/{handle}/pricing_plans`). Required when `BILLING_PROVIDER=shopify`. |
+| `SHOPIFY_PARTNER_ORG_ID` | Server only | Partner ID: the number in the Partner Dashboard URL (`partners.shopify.com/{id}`), not the Dev Dashboard organization id. Required in prod for App Pricing. |
+| `SHOPIFY_PARTNER_API_TOKEN` | Server only | Partner API client token with the **Manage apps** permission (Dev Dashboard → Organization settings → Users → Security → Partner API clients). Never `NEXT_PUBLIC_*`. |
+| `SHOPIFY_APP_GID` | Server only | `gid://shopify/App/{id}` (or the numeric app id) for `activeSubscription(appId, shopId)`. |
+| `SHOPIFY_PARTNER_API_VERSION` | Server only | Partner GraphQL version; default `2026-10`. |
 | `SHOPIFY_PLAN_HANDLE_STARTER` / `_GROWTH` / `_SCALE` | Server only | Optional Partner plan_handle overrides; default equals `plans.code`. |
 | `STRIPE_SECRET_KEY` | Server only | Stripe **live** secret key (`sk_live_…`). Required when `BILLING_PROVIDER=stripe`. |
 | `STRIPE_WEBHOOK_SECRET` | Server only | Live webhook signing secret (`whsec_…`) for `/api/billing/webhooks/stripe`. |
@@ -46,7 +50,7 @@ Copy `.env.example` to `.env.local` for local development. Do not commit real cr
 
 Webhook URL (Stripe Dashboard — register in **both** Live and Test): `{PRODUCT_APP_URL}/api/billing/webhooks/stripe` once the product host is live. Until then it stays on the host that already receives Stripe. The app host (`SHOPIFY_APP_URL`) redirects every path except the Shopify connector, so a webhook still pointed at `app.codtracked.com` will not be delivered after the split.
 
-Shopify App Pricing does not use this Stripe webhook; plan state syncs with each shop's token (Admin API `currentAppInstallation.activeSubscriptions`) on install, on the `app_subscriptions/update` webhook and from the billing cron. No Partner API token is needed.
+Shopify App Pricing does not use this Stripe webhook; the billed plan is read from the Partner API `activeSubscription` (the source of truth Shopify documents: it keeps a deferred downgrade in `pendingUpdate` and a scheduled cancellation in `cancelAtEndOfCycle`) when the embed opens or the merchant returns from the pricing page, on the `app_subscriptions/update` webhook and from the billing cron. Without the three Partner API variables it falls back to the Admin API `currentAppInstallation.activeSubscriptions` and logs `shopify.billing.partner_api_not_configured`.
 
 `scripts/test-rls.mjs` uses separate `SUPABASE_URL` and `ANON_KEY` variables so its purpose is explicit. See [RLS_TESTING.md](./RLS_TESTING.md).
 

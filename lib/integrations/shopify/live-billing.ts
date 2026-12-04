@@ -44,7 +44,7 @@ async function pricingPlansUrlForAgency(agencyId: string): Promise<string> {
 /**
  * Shopify App Pricing adapter.
  * Does not create charges in code — redirects to Shopify's hosted plan page.
- * Plan state syncs with the shop token (lib/billing/shopify-subscription-sync.ts).
+ * Plan state comes from the Partner API activeSubscription (lib/billing/shopify-subscription-sync.ts).
  */
 export function createShopifyBillingProvider(): BillingProvider {
   return {

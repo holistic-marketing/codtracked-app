@@ -44,7 +44,7 @@ Precios: `public.plans` (migración `20261022120000_plans_prices_9_19_99.sql`). 
 | --- | --- |
 | 0 | Partner checklist, mapeo `plan_handle`, migración `provider=shopify` |
 | 1 | Adapter `createShopifyBillingProvider` + router por agencia |
-| 2 | Admin API `currentAppInstallation.activeSubscriptions` (token de la tienda) → `subscriptions` + webhook `app_subscriptions/update` + cron |
+| 2 | Partner API `activeSubscription` (plan cobrado; bajada de plan en `pendingUpdate`, cancelación programada en `cancelAtEndOfCycle`) → `subscriptions` al abrir el embed, al volver de la página de planes, con el webhook `app_subscriptions/update` y el cron. Sin credenciales Partner usa la Admin API `currentAppInstallation.activeSubscriptions`. |
 | 3 | CTA plan en `/embed` (`open … _top`) + welcome `plan_handle` |
 | 4 | Facturación dual (Shopify solo lectura / Stripe intacto) |
 | 5 | Gates App Store, smoke script, docs de reenvío |
@@ -87,5 +87,6 @@ npx tsx --test lib/billing/app-store-gates.test.ts lib/billing/embed-plan-state.
 | Variable | Uso |
 | --- | --- |
 | `SHOPIFY_APP_HANDLE` | URL de la página de planes (`…/charges/<handle>/pricing_plans`) |
+| `SHOPIFY_PARTNER_ORG_ID` / `SHOPIFY_PARTNER_API_TOKEN` / `SHOPIFY_APP_GID` | Partner API `activeSubscription`: fuente del plan cobrado |
 | `BILLING_PROVIDER` | `shopify` en prod (`stripe` ya no se usa); `demo` en local |
 | `PRODUCT_APP_URL` | Consola / Stripe legado |

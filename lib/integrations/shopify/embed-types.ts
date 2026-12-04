@@ -1,4 +1,4 @@
-import type { EmbedPlanState } from "@/lib/billing/embed-plan-state";
+import type { EmbedPlanChange, EmbedPlanState } from "@/lib/billing/embed-plan-state";
 import type {
   CodSummary,
   EmbedChannelRow,
@@ -90,12 +90,7 @@ export type ShopifyEmbedViewData =
 export type ShopifyEmbedBillingSync = { ok: boolean; outcome: string };
 
 /** Plan the merchant just approved on Shopify's pricing page (welcome link `plan_handle`). */
-export type ShopifyEmbedPlanChange = {
-  handle: string;
-  planCode: string | null;
-  /** True once the plan card shows that plan. */
-  applied: boolean;
-};
+export type ShopifyEmbedPlanChange = EmbedPlanChange;
 
 export type ShopifyEmbedResponse = {
   ok: true;

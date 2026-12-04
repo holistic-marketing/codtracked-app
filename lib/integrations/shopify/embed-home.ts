@@ -4,6 +4,7 @@ import { loadAgencyEntitlements } from "@/lib/billing/limits";
 import { getShopifyAppHandle } from "@/lib/billing/shopify-billing-env";
 import { resolveEmbedPlanState } from "@/lib/billing/embed-plan-state";
 import { buildShopifyAppPricingPlansUrlFromShop } from "@/lib/billing/shopify-pricing-url";
+import { SHOPIFY_PENDING_PLAN_CODE_KEY } from "@/lib/billing/shopify-subscription-map";
 import {
   embedChannelLabel,
   embedOrderAttribution,
@@ -157,22 +158,34 @@ export async function loadShopifyEmbedHome(
   let subscriptionStatus: string | null = null;
   let planName: string | null = null;
   let planCode: string | null = null;
+  let pendingPlanName: string | null = null;
   const { data: sub } = await admin
     .from("subscriptions")
-    .select("status, plan_id")
+    .select("status, plan_id, cancel_at_period_end, current_period_end, metadata")
     .eq("agency_id", store.agency_id)
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
   subscriptionStatus = sub?.status ?? null;
-  if (sub?.plan_id) {
-    const { data: plan } = await admin
+  const subMeta =
+    sub?.metadata && typeof sub.metadata === "object" && !Array.isArray(sub.metadata)
+      ? (sub.metadata as Record<string, unknown>)
+      : {};
+  const pendingRaw = subMeta[SHOPIFY_PENDING_PLAN_CODE_KEY];
+  const pendingPlanCode = typeof pendingRaw === "string" && pendingRaw.trim() ? pendingRaw.trim() : null;
+  if (sub?.plan_id || pendingPlanCode) {
+    const { data: plans } = await admin
       .from("plans")
-      .select("name, code")
-      .eq("id", sub.plan_id)
-      .maybeSingle();
-    planName = plan?.name ?? null;
-    planCode = plan?.code ?? null;
+      .select("id, name, code")
+      .or(
+        [sub?.plan_id ? `id.eq.${sub.plan_id}` : null, pendingPlanCode ? `code.eq.${pendingPlanCode}` : null]
+          .filter(Boolean)
+          .join(","),
+      );
+    const current = (plans ?? []).find((plan) => plan.id === sub?.plan_id);
+    planName = current?.name ?? null;
+    planCode = current?.code ?? null;
+    pendingPlanName = (plans ?? []).find((plan) => plan.code === pendingPlanCode)?.name ?? null;
   }
 
   return {
@@ -187,6 +200,10 @@ export async function loadShopifyEmbedHome(
       planName,
       planCode,
       pricingPlansUrl: pricingPlansUrlFor(shop),
+      cancelAtPeriodEnd: sub?.cancel_at_period_end ?? false,
+      periodEnd: sub?.current_period_end ?? null,
+      pendingPlanName,
+      pendingPlanCode,
     }),
     syncProblem: syncProblemFor(integrationLookup.data?.status),
     historyNote: ordersHistoryLimited(integrationLookup.data?.scopes) ? EMBED_HISTORY_NOTE : null,

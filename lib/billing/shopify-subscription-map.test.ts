@@ -5,8 +5,10 @@ import { describe, it } from "node:test";
 import {
   mapShopifyAppSubscription,
   mapShopifyBillingPeriod,
+  mapShopifyActiveSubscription,
   pickCurrentAppSubscription,
   shopifyPlanNameToPlanCode,
+  type ShopifyActiveSubscriptionSnapshot,
   type ShopifyAppSubscriptionSnapshot,
 } from "@/lib/billing/shopify-subscription-map";
 import { normalizeShopifyShopGid } from "@/lib/billing/shopify-gids";
@@ -83,16 +85,84 @@ describe("shopify App Pricing subscription (Admin API)", () => {
   });
 });
 
-describe("plan sync without the Partner API", () => {
+describe("shopify App Pricing subscription (Partner API)", () => {
+  function active(overrides: Partial<ShopifyActiveSubscriptionSnapshot> = {}): ShopifyActiveSubscriptionSnapshot {
+    return {
+      billingPeriod: "EVERY_30_DAYS",
+      cancelAtEndOfCycle: false,
+      trialEndsAt: null,
+      currentBillingCycle: { startTime: "2026-12-01T00:00:00Z", endTime: "2026-12-31T00:00:00Z" },
+      itemHandles: ["scale"],
+      pendingUpdate: null,
+      ...overrides,
+    };
+  }
+  const shopGid = "gid://shopify/Shop/1";
+
+  it("maps the billed plan and its cycle", () => {
+    const mapped = mapShopifyActiveSubscription(active(), { shopGid });
+    assert.equal(mapped.status, "active");
+    assert.equal(mapped.planCode, "scale");
+    assert.equal(mapped.billingInterval, "month");
+    assert.equal(mapped.currentPeriodEnd, "2026-12-31T00:00:00Z");
+    assert.equal(mapped.cancelAtPeriodEnd, false);
+    assert.equal(mapped.pendingPlanCode, null);
+    assert.equal(mapped.providerSubscriptionId, "shopify-app-pricing:gid://shopify/Shop/1");
+  });
+
+  it("keeps the billed plan during a deferred downgrade and reports the pending one", () => {
+    const mapped = mapShopifyActiveSubscription(
+      active({ pendingUpdate: { billingPeriod: "EVERY_30_DAYS", itemHandles: ["growth"] } }),
+      { shopGid },
+    );
+    assert.equal(mapped.planCode, "scale");
+    assert.equal(mapped.pendingPlanCode, "growth");
+  });
+
+  it("ignores a pending update to the same plan (interval change)", () => {
+    const mapped = mapShopifyActiveSubscription(
+      active({ billingPeriod: "ANNUAL", pendingUpdate: { billingPeriod: "EVERY_30_DAYS", itemHandles: ["scale"] } }),
+      { shopGid },
+    );
+    assert.equal(mapped.billingInterval, "year");
+    assert.equal(mapped.pendingPlanCode, null);
+  });
+
+  it("keeps a scheduled cancellation active until the end of the cycle", () => {
+    const mapped = mapShopifyActiveSubscription(active({ cancelAtEndOfCycle: true }), { shopGid });
+    assert.equal(mapped.status, "active");
+    assert.equal(mapped.cancelAtPeriodEnd, true);
+  });
+
+  it("maps a trial", () => {
+    const mapped = mapShopifyActiveSubscription(
+      active({ trialEndsAt: "2026-12-20T00:00:00Z", currentBillingCycle: null, itemHandles: ["starter"] }),
+      { shopGid, now: new Date("2026-12-10T00:00:00Z") },
+    );
+    assert.equal(mapped.status, "trialing");
+    assert.equal(mapped.planCode, "starter");
+    assert.equal(mapped.currentPeriodEnd, null);
+  });
+
+  it("returns no plan code for unknown handles", () => {
+    assert.equal(mapShopifyActiveSubscription(active({ itemHandles: ["conector"] }), { shopGid }).planCode, null);
+  });
+});
+
+describe("plan sync source", () => {
   const ROOT = process.cwd();
 
-  it("reads the plan with the shop token (Admin API)", () => {
+  it("reads Partner API activeSubscription and falls back to the Admin API only without credentials", () => {
     const sync = readFileSync(resolve(ROOT, "lib/billing/shopify-subscription-sync.ts"), "utf8");
-    assert.match(sync, /fetchShopifyAppSubscriptions\(/);
-    assert.match(sync, /ensureShopifyAccessToken\(/);
-    assert.doesNotMatch(sync, /partner/i);
-    const fetcher = readFileSync(resolve(ROOT, "lib/integrations/shopify/app-subscription.ts"), "utf8");
-    assert.match(fetcher, /currentAppInstallation\s*\{\s*activeSubscriptions/);
+    assert.ok(sync.includes("const partnerEnv = getShopifyPartnerEnv();"));
+    assert.ok(sync.includes("fetchShopifyActiveSubscription({ env: partnerEnv, shopGid })"));
+    assert.ok(sync.indexOf("fetchShopifyActiveSubscription(") < sync.indexOf("fetchShopifyAppSubscriptions("));
+    assert.ok(sync.includes("shopify.billing.partner_api_not_configured"));
+    const partner = readFileSync(resolve(ROOT, "lib/integrations/shopify/partner-api.ts"), "utf8");
+    assert.ok(partner.includes("activeSubscription(appId: $appId, shopId: $shopId)"));
+    for (const field of ["cancelAtEndOfCycle", "trialEndsAt", "currentBillingCycle", "pendingUpdate"]) {
+      assert.match(partner, new RegExp(field));
+    }
   });
 
   it("re-syncs on the app_subscriptions/update webhook", () => {

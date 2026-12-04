@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  embedPlanChange,
   embedWelcomePlanHandle,
   resolveEmbedPlanState,
 } from "@/lib/billing/embed-plan-state";
@@ -53,6 +54,66 @@ describe("embed plan state", () => {
     });
     assert.equal(state.showPlanCta, false);
     assert.equal(state.showManagePlan, false);
+  });
+
+  it("explains a downgrade Shopify applies at the end of the cycle", () => {
+    const state = resolveEmbedPlanState({
+      subscriptionStatus: "active",
+      planName: "Scale",
+      planCode: "scale",
+      pricingPlansUrl: pricing,
+      periodEnd: "2026-12-31T15:00:00Z",
+      pendingPlanName: "Growth",
+      pendingPlanCode: "growth",
+    });
+    assert.equal(state.statusLabel, "Plan Scale");
+    assert.equal(state.pendingPlanCode, "growth");
+    assert.equal(state.changeNote, "Cambia a Growth el 31 de diciembre de 2026. Hasta entonces sigues con Scale.");
+  });
+
+  it("explains a scheduled cancellation", () => {
+    const state = resolveEmbedPlanState({
+      subscriptionStatus: "active",
+      planName: "Scale",
+      planCode: "scale",
+      pricingPlansUrl: pricing,
+      cancelAtPeriodEnd: true,
+      periodEnd: null,
+    });
+    assert.match(state.changeNote ?? "", /^Tu plan termina al final del ciclo de facturación\./);
+    assert.equal(state.showManagePlan, true);
+  });
+
+  it("has no change note without a pending change", () => {
+    const state = resolveEmbedPlanState({
+      subscriptionStatus: "cancelled",
+      planName: "Scale",
+      planCode: "scale",
+      pricingPlansUrl: pricing,
+      cancelAtPeriodEnd: true,
+    });
+    assert.equal(state.changeNote, null);
+  });
+
+  it("confirms an approved plan now or from the end of the cycle", () => {
+    const toCode = (handle: string) => (["starter", "growth", "scale"].includes(handle) ? handle : null);
+    const now = { status: "active" as const, planCode: "growth", pendingPlanCode: null };
+    assert.deepEqual(embedPlanChange("growth", now, toCode), {
+      handle: "growth",
+      planCode: "growth",
+      applied: true,
+      deferred: false,
+    });
+    const later = { status: "active" as const, planCode: "scale", pendingPlanCode: "growth" };
+    assert.deepEqual(embedPlanChange("growth", later, toCode), {
+      handle: "growth",
+      planCode: "growth",
+      applied: true,
+      deferred: true,
+    });
+    const stale = { status: "active" as const, planCode: "scale", pendingPlanCode: null };
+    assert.equal(embedPlanChange("growth", stale, toCode)?.applied, false);
+    assert.equal(embedPlanChange("", stale, toCode), null);
   });
 
   it("reads welcome plan_handle from the return URL", () => {

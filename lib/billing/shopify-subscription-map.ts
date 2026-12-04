@@ -79,6 +79,63 @@ export function pickCurrentAppSubscription(
   return null;
 }
 
+/** Subscription metadata key for a plan that starts at the end of the cycle. */
+export const SHOPIFY_PENDING_PLAN_CODE_KEY = "shopify_pending_plan_code";
+
+/**
+ * Partner API `activeSubscription`: the subscription Shopify bills the merchant for now.
+ * A downgrade that waits for the end of the cycle keeps the current plan in the items
+ * and puts the new one in `pendingUpdate`; a scheduled cancellation (uninstall included)
+ * keeps the plan with `cancelAtEndOfCycle`. Null means no subscription.
+ */
+export type ShopifyActiveSubscriptionSnapshot = {
+  billingPeriod: string | null;
+  cancelAtEndOfCycle: boolean;
+  trialEndsAt: string | null;
+  currentBillingCycle: { startTime: string | null; endTime: string | null } | null;
+  itemHandles: string[];
+  pendingUpdate: { billingPeriod: string | null; itemHandles: string[] } | null;
+};
+
+export type MappedShopifyActiveSubscription = MappedShopifySubscription & {
+  planHandle: string | null;
+  /** Plan that starts at the end of the cycle (deferred downgrade), when it differs. */
+  pendingPlanCode: string | null;
+};
+
+function firstKnownPlan(handles: readonly string[]): { handle: string; code: string } | null {
+  for (const raw of handles) {
+    const handle = raw.trim();
+    const code = handle ? shopifyHandleToPlanCode(handle) : null;
+    if (code) return { handle, code };
+  }
+  return null;
+}
+
+export function mapShopifyActiveSubscription(
+  snapshot: ShopifyActiveSubscriptionSnapshot,
+  input: { shopGid: string; now?: Date },
+): MappedShopifyActiveSubscription {
+  const now = input.now ?? new Date();
+  const trialEnd = snapshot.trialEndsAt ? Date.parse(snapshot.trialEndsAt) : Number.NaN;
+  const trialActive = Number.isFinite(trialEnd) && trialEnd > now.getTime();
+  const current = firstKnownPlan(snapshot.itemHandles);
+  const pending = snapshot.pendingUpdate ? firstKnownPlan(snapshot.pendingUpdate.itemHandles) : null;
+
+  return {
+    status: trialActive ? "trialing" : "active",
+    planCode: current?.code ?? null,
+    planHandle: current?.handle ?? null,
+    billingInterval: mapShopifyBillingPeriod(snapshot.billingPeriod),
+    cancelAtPeriodEnd: snapshot.cancelAtEndOfCycle,
+    currentPeriodStart: snapshot.currentBillingCycle?.startTime ?? null,
+    currentPeriodEnd: snapshot.currentBillingCycle?.endTime ?? null,
+    trialEndsAt: snapshot.trialEndsAt,
+    providerSubscriptionId: `shopify-app-pricing:${input.shopGid}`,
+    pendingPlanCode: pending && pending.code !== current?.code ? pending.code : null,
+  };
+}
+
 function addDaysIso(iso: string, days: number): string | null {
   const start = Date.parse(iso);
   if (!Number.isFinite(start)) return null;
