@@ -15,6 +15,15 @@ scopes = "read_customers,read_fulfillments,read_locations,read_orders,read_produ
 optional_scopes = [ ]
 use_legacy_install_flow = false
 
+# Online store network access (required from 2026-12-08).
+# The theme app embed (extensions/codtracked-attribution) only calls the store's own
+# /cart.js and /cart/update.js and loads its script from the extension's assets,
+# which Shopify serves: no external server, so the list is empty.
+# Add a host here before the storefront code ever calls app.codtracked.com or a CDN.
+# Docs: https://shopify.dev/docs/apps/build/security/storefront/declare-network-access
+[network_access]
+allowed_sources = [ ]
+
 [auth]
 redirect_urls = [
   "https://app.codtracked.com/api/integrations/shopify/callback"
