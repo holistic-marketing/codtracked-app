@@ -23,8 +23,17 @@ import {
 } from "@/lib/integrations/shopify/map-attribution";
 import {
   mapShopifyPayment,
+  shopifyPaymentSignals,
   type ShopifyMappedPayment,
 } from "@/lib/integrations/shopify/map-payment";
+import {
+  isShopifyFullyPaid,
+  shopifyFulfillmentDelivered,
+  shopifyOrderShipped,
+  shopifyPaidTimingFromTransactions,
+  type ShopifyFulfillmentSignal,
+  type ShopifyPaidTiming,
+} from "@/lib/integrations/shopify/cod-lifecycle";
 
 /** Extract numeric id from `gid://shopify/Order/123` or pass through digits. */
 export function shopifyGidToExternalId(gidOrId: string): string {
@@ -54,6 +63,32 @@ export type ShopifyOrderJobPayload = {
   payment_kind?: ShopifyMappedPayment["payment_kind"];
   payment_status?: ShopifyMappedPayment["payment_status"];
   expected_cod_amount?: number | null;
+  /** Set when Shopify shows a COD order as paid after checkout (cash collected). */
+  collected_cod_amount?: number | null;
+  /** Shopify's financial status, upper-cased (PAID, PENDING…). */
+  shopify_financial_status?: string;
+  /** When Shopify recorded the payment relative to checkout; "unknown" in webhook updates. */
+  shopify_paid_timing?: ShopifyPaidTiming;
+  /** When Shopify recorded the COD collection (GraphQL transactions only). */
+  shopify_cod_collected_at?: string;
+  /** What Shopify shows as received (webhook: total − outstanding), when known. */
+  shopify_received_amount?: number;
+  /** The order had shipped when Shopify sent the webhook. */
+  shopify_shipped?: boolean;
+  /** When Shopify last changed the order (`updated_at`): dates a webhook payment and spots stale snapshots. */
+  shopify_updated_at?: string;
+  /** A later payment may count as COD cash: a COD cue, or no method but "manual", and no online cue. */
+  shopify_cod_collection_eligible?: boolean;
+  /** The order carries an explicit COD cue (tag or payment method). */
+  shopify_cod_signal?: boolean;
+  /** A fulfillment Shopify reports as delivered (not inferred from a payment). */
+  shopify_fulfillment_delivered?: boolean;
+  /**
+   * Status from Shopify's fulfillment and cancellation alone, without the COD
+   * lifecycle (delivered/returned/collected). Used for stores a courier or
+   * reconciliation drives.
+   */
+  shopify_base_order_status?: string;
   attribution?: ShopifyMappedAttribution;
 };
 
@@ -92,6 +127,12 @@ export type ShopifyRestOrder = {
   cancelled_at?: string | null;
   financial_status?: string | null;
   fulfillment_status?: string | null;
+  fulfillments?: Array<{
+    status?: string | null;
+    shipment_status?: string | null;
+  } | null> | null;
+  /** What the customer still owes; total − outstanding is what Shopify received. */
+  total_outstanding?: string | number | null;
   updated_at?: string | null;
   created_at?: string | null;
   email?: string | null;
@@ -143,6 +184,20 @@ export type ShopifyGraphqlOrderNode = {
     lastVisit?: ShopifyGraphqlCustomerVisit | null;
     firstVisit?: ShopifyGraphqlCustomerVisit | null;
   } | null;
+  fulfillments?: Array<{
+    status?: string | null;
+    displayStatus?: string | null;
+    deliveredAt?: string | null;
+    createdAt?: string | null;
+  } | null> | null;
+  transactions?: Array<{
+    kind?: string | null;
+    status?: string | null;
+    processedAt?: string | null;
+    createdAt?: string | null;
+  } | null> | null;
+  totalReceivedSet?: { shopMoney?: { amount?: string; currencyCode?: string } | null } | null;
+  totalRefundedSet?: { shopMoney?: { amount?: string; currencyCode?: string } | null } | null;
 };
 
 /** Shopify's order date as UTC ISO, or undefined when missing or unparseable. */
@@ -241,7 +296,32 @@ export function mapGraphqlShippingAmount(node: ShopifyGraphqlOrderNode): number 
   }, 0);
 }
 
-function mapFulfillmentToStatus(input: {
+/**
+ * Order status from Shopify alone (see cod-lifecycle.ts). Carrier statuses keep
+ * precedence when the job applies it (`shouldApplyShopifyOrderStatus`).
+ */
+export function mapShopifyOrderStatus(input: {
+  cancelledAt?: string | null;
+  financialStatus?: string | null;
+  fulfillmentStatus?: string | null;
+  fulfillments?: readonly ShopifyFulfillmentSignal[] | null;
+  /** COD order marked as paid after checkout: the cash was collected at the door. */
+  codCollected?: boolean;
+}): string | undefined {
+  const shipped = shopifyOrderShipped(input);
+  const financial = (input.financialStatus ?? "").toUpperCase().replace(/\s+/g, "_");
+  if (input.cancelledAt) return shipped ? "returned" : "cancelled";
+  if (financial === "REFUNDED" || financial === "VOIDED") return shipped ? "returned" : "cancelled";
+  if (shopifyFulfillmentDelivered(input.fulfillments) || input.codCollected) return "delivered";
+  const fulfillment = (input.fulfillmentStatus ?? "").toUpperCase();
+  if (fulfillment === "FULFILLED") return "shipped";
+  if (fulfillment === "PARTIAL" || fulfillment === "PARTIALLY_FULFILLED") return "ready_to_ship";
+  if (financial === "PAID" || financial === "PARTIALLY_PAID") return "confirmed";
+  return undefined;
+}
+
+/** Status from fulfillment and cancellation only (no delivered/returned from Shopify). */
+export function mapShopifyBaseOrderStatus(input: {
   cancelledAt?: string | null;
   financialStatus?: string | null;
   fulfillmentStatus?: string | null;
@@ -249,11 +329,53 @@ function mapFulfillmentToStatus(input: {
   if (input.cancelledAt) return "cancelled";
   const fulfillment = (input.fulfillmentStatus ?? "").toUpperCase();
   if (fulfillment === "FULFILLED") return "shipped";
-  if (fulfillment === "PARTIAL") return "ready_to_ship";
-  const financial = (input.financialStatus ?? "").toUpperCase();
+  if (fulfillment === "PARTIAL" || fulfillment === "PARTIALLY_FULFILLED") return "ready_to_ship";
+  const financial = (input.financialStatus ?? "").toUpperCase().replace(/\s+/g, "_");
   if (financial === "REFUNDED" || financial === "VOIDED") return "cancelled";
   if (financial === "PAID" || financial === "PARTIALLY_PAID") return "confirmed";
   return undefined;
+}
+
+function isCollection(status: ShopifyMappedPayment["payment_status"]): boolean {
+  return status === "cash_collected" || status === "partially_collected";
+}
+
+/**
+ * Update jobs must not overwrite what the order was stored as when Shopify's
+ * data cannot tell: for an order with no COD or online cue and no method other
+ * than "manual", a refund keeps its kind, and a payment whose date is unknown
+ * (webhook) or partial is left to the job, which compares it with the order.
+ */
+function forUpdateJob(
+  payload: ShopifyOrderJobPayload,
+  input: { financialStatus?: string | null; ambiguousManual: boolean; paidTiming: ShopifyPaidTiming },
+): ShopifyOrderJobPayload {
+  if (!input.ambiguousManual) return payload;
+  const financial = (input.financialStatus ?? "").toUpperCase().replace(/\s+/g, "_");
+  const rest = { ...payload };
+  if (financial === "REFUNDED" || financial === "VOIDED") {
+    delete rest.payment_kind;
+    return rest;
+  }
+  if ((isShopifyFullyPaid(financial) && input.paidTiming === "unknown") || financial === "PARTIALLY_PAID") {
+    delete rest.payment_kind;
+    delete rest.payment_status;
+    delete rest.expected_cod_amount;
+    delete rest.collected_cod_amount;
+  }
+  return rest;
+}
+
+function restFulfillmentSignals(order: ShopifyRestOrder): ShopifyFulfillmentSignal[] {
+  return (order.fulfillments ?? [])
+    .filter((row): row is NonNullable<typeof row> => Boolean(row))
+    .map((row) => ({ status: row.status ?? null, shipmentStatus: row.shipment_status ?? null }));
+}
+
+/** What Shopify received: total minus what is still outstanding (null when unknown). */
+function restReceivedAmount(order: ShopifyRestOrder, total: number): number | null {
+  if (order.total_outstanding == null || String(order.total_outstanding).trim() === "") return null;
+  return Math.max(0, total - parseMoney(order.total_outstanding));
 }
 
 function attachMappedParts(
@@ -278,11 +400,21 @@ function attachMappedParts(
     payment_kind: mapped.payment.payment_kind,
     payment_status: mapped.payment.payment_status,
     expected_cod_amount: mapped.payment.expected_cod_amount,
+    ...(mapped.payment.collected_cod_amount != null
+      ? { collected_cod_amount: mapped.payment.collected_cod_amount }
+      : {}),
     ...(mapped.attribution ? { attribution: mapped.attribution } : {}),
   };
 }
 
-export function mapRestOrderToCreatedPayload(order: ShopifyRestOrder): ShopifyOrderJobPayload {
+/**
+ * orders/create webhook (and the base of orders/updated). At creation a paid
+ * order was paid at checkout; webhooks carry no transactions to say otherwise.
+ */
+export function mapRestOrderToCreatedPayload(
+  order: ShopifyRestOrder,
+  options: { paidTiming?: ShopifyPaidTiming } = {},
+): ShopifyOrderJobPayload {
   const externalId =
     order.id != null
       ? String(order.id)
@@ -299,10 +431,15 @@ export function mapRestOrderToCreatedPayload(order: ShopifyRestOrder): ShopifyOr
     rawSubtotal != null
       ? parseMoney(rawSubtotal)
       : Math.max(0, total_amount - shipping_amount);
-  const order_status = mapFulfillmentToStatus({
-    cancelledAt: order.cancelled_at,
+  // At creation an order paid in full was paid at checkout; a deposit (partly paid) was not.
+  const paidTiming: ShopifyPaidTiming =
+    options.paidTiming ?? (isShopifyFullyPaid(order.financial_status) ? "at_create" : "unpaid");
+  const receivedAmount = restReceivedAmount(order, total_amount);
+  const { codCollectionEligible, codSignal } = shopifyPaymentSignals({
     financialStatus: order.financial_status,
-    fulfillmentStatus: order.fulfillment_status,
+    tags: order.tags,
+    paymentGatewayNames: order.payment_gateway_names,
+    gateway: order.gateway,
   });
   const payment = mapShopifyPayment({
     financialStatus: order.financial_status,
@@ -310,8 +447,26 @@ export function mapRestOrderToCreatedPayload(order: ShopifyRestOrder): ShopifyOr
     paymentGatewayNames: order.payment_gateway_names,
     gateway: order.gateway,
     totalAmount: total_amount,
+    paidTiming,
+    receivedAmount,
   });
+  const fulfillments = restFulfillmentSignals(order);
+  const order_status = mapShopifyOrderStatus({
+    cancelledAt: order.cancelled_at,
+    financialStatus: order.financial_status,
+    fulfillmentStatus: order.fulfillment_status,
+    fulfillments,
+    codCollected: isCollection(payment.payment_status),
+  });
+  const baseStatus = mapShopifyBaseOrderStatus({
+    cancelledAt: order.cancelled_at,
+    financialStatus: order.financial_status,
+    fulfillmentStatus: order.fulfillment_status,
+  });
+  const shipped = shopifyOrderShipped({ fulfillmentStatus: order.fulfillment_status, fulfillments });
   const sourceCreatedAt = normalizeShopifyOrderDate(order.created_at);
+  const updatedAt = normalizeShopifyOrderDate(order.updated_at);
+  const financialStatus = (order.financial_status ?? "").trim().toUpperCase();
   const base: ShopifyOrderJobPayload = {
     external_order_id: externalId,
     order_number: orderNumber,
@@ -322,6 +477,15 @@ export function mapRestOrderToCreatedPayload(order: ShopifyRestOrder): ShopifyOr
     shipping_amount,
     mode: "live",
     ...(order_status ? { order_status } : {}),
+    ...(financialStatus ? { shopify_financial_status: financialStatus } : {}),
+    shopify_paid_timing: paidTiming,
+    ...(receivedAmount !== null ? { shopify_received_amount: receivedAmount } : {}),
+    shopify_shipped: shipped,
+    shopify_cod_collection_eligible: codCollectionEligible,
+    shopify_cod_signal: codSignal,
+    shopify_fulfillment_delivered: shopifyFulfillmentDelivered(fulfillments),
+    ...(updatedAt ? { shopify_updated_at: updatedAt } : {}),
+    ...(baseStatus ? { shopify_base_order_status: baseStatus } : {}),
   };
   const customerShipping = mapRestCustomerFields({
     customer: order.customer,
@@ -349,8 +513,25 @@ export function mapRestOrderToCreatedPayload(order: ShopifyRestOrder): ShopifyOr
   });
 }
 
+/**
+ * orders/updated webhook. The body does not say when a payment was recorded,
+ * so an order paid in full has timing "unknown": the job compares it with what
+ * it saw at creation (and the webhook's updated_at). See `forUpdateJob` for
+ * orders whose kind Shopify's data cannot tell.
+ */
 export function mapRestOrderToUpdatedPayload(order: ShopifyRestOrder): ShopifyOrderJobPayload {
-  return mapRestOrderToCreatedPayload(order);
+  const signals = shopifyPaymentSignals({
+    financialStatus: order.financial_status,
+    tags: order.tags,
+    paymentGatewayNames: order.payment_gateway_names,
+    gateway: order.gateway,
+  });
+  const paidTiming: ShopifyPaidTiming = isShopifyFullyPaid(order.financial_status) ? "unknown" : "unpaid";
+  return forUpdateJob(mapRestOrderToCreatedPayload(order, { paidTiming }), {
+    financialStatus: order.financial_status,
+    ambiguousManual: signals.ambiguousManual,
+    paidTiming,
+  });
 }
 
 export function mapGraphqlOrderToEnqueue(
@@ -366,18 +547,57 @@ export function mapGraphqlOrderToEnqueue(
     sub?.amount != null
       ? parseMoney(sub.amount)
       : Math.max(0, total_amount - shipping_amount);
-  const order_status = mapFulfillmentToStatus({
-    cancelledAt: node.cancelledAt,
+  const fulfillments = (node.fulfillments ?? [])
+    .filter((row): row is NonNullable<typeof row> => Boolean(row))
+    .map((row) => ({
+      status: row.status ?? null,
+      shipmentStatus: row.displayStatus ?? null,
+      deliveredAt: row.deliveredAt ?? null,
+      createdAt: row.createdAt ?? null,
+    }));
+  const paid = shopifyPaidTimingFromTransactions({
+    orderCreatedAt: node.createdAt,
     financialStatus: node.displayFinancialStatus,
-    fulfillmentStatus: node.displayFulfillmentStatus,
+    transactions: (node.transactions ?? []).filter(
+      (row): row is NonNullable<typeof row> => Boolean(row),
+    ),
+    fulfillments,
   });
+  const received = node.totalReceivedSet?.shopMoney?.amount;
+  const refunded = node.totalRefundedSet?.shopMoney?.amount;
+  const receivedAmount =
+    received != null && String(received).trim() !== ""
+      ? Math.max(0, parseMoney(received) - (refunded != null ? parseMoney(refunded) : 0))
+      : null;
   const payment = mapShopifyPayment({
     financialStatus: node.displayFinancialStatus,
     tags: node.tags,
     paymentGatewayNames: node.paymentGatewayNames,
     totalAmount: total_amount,
+    paidTiming: paid.timing,
+    receivedAmount,
+  });
+  const collected = isCollection(payment.payment_status);
+  const order_status = mapShopifyOrderStatus({
+    cancelledAt: node.cancelledAt,
+    financialStatus: node.displayFinancialStatus,
+    fulfillmentStatus: node.displayFulfillmentStatus,
+    fulfillments,
+    codCollected: collected,
+  });
+  const baseStatus = mapShopifyBaseOrderStatus({
+    cancelledAt: node.cancelledAt,
+    financialStatus: node.displayFinancialStatus,
+    fulfillmentStatus: node.displayFulfillmentStatus,
+  });
+  const graphqlSignals = shopifyPaymentSignals({
+    financialStatus: node.displayFinancialStatus,
+    tags: node.tags,
+    paymentGatewayNames: node.paymentGatewayNames,
   });
   const sourceCreatedAt = normalizeShopifyOrderDate(node.createdAt);
+  const updatedAt = normalizeShopifyOrderDate(node.updatedAt);
+  const financialStatus = (node.displayFinancialStatus ?? "").trim().toUpperCase();
   const base: ShopifyOrderJobPayload = {
     external_order_id: externalId,
     order_number: node.name.replace(/^#/, "").trim() || externalId,
@@ -388,6 +608,13 @@ export function mapGraphqlOrderToEnqueue(
     shipping_amount,
     mode: "live",
     ...(order_status ? { order_status } : {}),
+    ...(financialStatus ? { shopify_financial_status: financialStatus } : {}),
+    shopify_paid_timing: paid.timing,
+    ...(collected && paid.paidAt ? { shopify_cod_collected_at: paid.paidAt } : {}),
+    ...(baseStatus ? { shopify_base_order_status: baseStatus } : {}),
+    ...(updatedAt ? { shopify_updated_at: updatedAt } : {}),
+    shopify_cod_signal: graphqlSignals.codSignal,
+    shopify_fulfillment_delivered: shopifyFulfillmentDelivered(fulfillments),
   };
   const customerShipping = mapGraphqlCustomerFields({
     customer: node.customer,
@@ -428,11 +655,19 @@ export function mapGraphqlOrderToEnqueue(
     }),
   });
   const jobType = action === "created" ? "shopify.order.created" : "shopify.order.updated";
+  const { ambiguousManual } = graphqlSignals;
   return {
     externalId,
     action,
     eventType: jobType,
     jobType,
-    payload,
+    payload:
+      action === "updated"
+        ? forUpdateJob(payload, {
+            financialStatus: node.displayFinancialStatus,
+            ambiguousManual,
+            paidTiming: paid.timing,
+          })
+        : payload,
   };
 }

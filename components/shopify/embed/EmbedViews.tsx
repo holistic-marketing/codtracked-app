@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import {
+  formatCount,
   formatDate,
   formatMoney,
   formatPercent,
@@ -11,6 +12,7 @@ import {
 import {
   EMBED_RANGES,
   EMBED_RANGE_LABELS,
+  type EmbedPlanUsage,
   type EmbedRange,
 } from "@/lib/integrations/shopify/embed-metrics";
 import type {
@@ -185,7 +187,7 @@ export function HomeView({
             <span className="text-text-primary">
               {home.ordersTotal > 0
                 ? `${home.ordersTotal} pedidos sincronizados desde Shopify.`
-                : "Importando pedidos desde Shopify. Aparecen en menos de un minuto."}
+                : "Importando pedidos desde Shopify. Los nuevos llegan en un minuto; el historial puede tardar más en completarse."}
             </span>
           </li>
           <li className="flex gap-2">
@@ -282,15 +284,21 @@ export function CodView({
       <Card title="Contra entrega" action={<RangePicker range={view.range} onChange={onRange} />}>
         <StatGrid>
           <Stat label="Pedidos" value={String(s.orders)} hint={`${s.codOrders} contra entrega · ${s.prepaidOrders} pagados`} />
-          <Stat label="Por cobrar" value={money(s.cashToCollect)} hint={`${s.codInProgress} pedidos COD en curso`} />
+          <Stat
+            label="Por cobrar"
+            value={money(s.cashToCollect)}
+            hint={`${s.codToCollect} pedidos contra entrega sin cobrar`}
+          />
           <Stat label="Cobrado" value={money(s.cashCollected)} />
           <Stat label="Entregados" value={String(s.delivered)} hint={money(s.deliveredRevenue)} />
           <Stat label="Devueltos o rechazados" value={String(s.returned)} />
           <Stat label="Tasa de entrega" value={formatPercent(s.deliveryRate)} hint={`Devolución ${formatPercent(s.returnRate)}`} />
         </StatGrid>
-        <p className="mt-3 text-[12px] text-text-secondary">
-          Las tasas se calculan sobre pedidos ya cerrados (entregados o devueltos). Los estados vienen de
-          Shopify y de la transportadora conectada.
+        <p className="mt-3 text-[12px] leading-relaxed text-text-secondary">
+          Las tasas se calculan sobre pedidos ya cerrados (entregados o devueltos).{" "}
+          {view.shopifyLifecycle
+            ? "CODTracked lee los estados de Shopify: un pedido contra entrega cuenta como cobrado y entregado cuando lo marcas como pagado en Shopify después de enviarlo, o más de 10 minutos después de hacerse; como entregado, cuando Shopify marca su envío como entregado; y como devuelto, cuando se cancela o se reembolsa por completo después de enviarse. No cuentan como cobro los pagos parciales, los hechos al comprar ni los de métodos que se pagan por adelantado (transferencias, billeteras o tarjetas en línea)."
+            : "En esta tienda las entregas y los cobros se registran en CODTracked (transportadora, cobros o conciliación); no se deducen de Shopify."}
         </p>
       </Card>
       <Card title="Pedidos por estado">
@@ -369,9 +377,14 @@ export function AttributionView({
   const withSpend = view.roas.filter((row) => row.spend > 0);
   const totalRevenue = withSpend.reduce((sum, row) => sum + row.revenue, 0);
   const totalDelivered = withSpend.reduce((sum, row) => sum + row.deliveredRevenue, 0);
+  // ROAS needs ad spend; it only shows for stores whose ad account is already connected.
+  const showRoas = view.adAccounts > 0 || view.spendTotal > 0;
   return (
     <div className="space-y-4">
-      <Card title="Atribución y ROAS" action={<RangePicker range={view.range} onChange={onRange} />}>
+      <Card
+        title={showRoas ? "Atribución y ROAS" : "Atribución"}
+        action={<RangePicker range={view.range} onChange={onRange} />}
+      >
         <StatGrid>
           <Stat
             label="Pedidos con atribución"
@@ -379,47 +392,51 @@ export function AttributionView({
             hint={formatPercent(share)}
           />
           <Stat label="Capturados por el embed" value={String(view.capturedByEmbed)} hint="UTM guardados en el carrito" />
-          <Stat label="Gasto publicitario" value={formatMoney(view.spendTotal, currency)} />
-          <Stat
-            label="ROAS"
-            value={formatRoas(view.spendTotal > 0 ? totalRevenue / view.spendTotal : null)}
-            hint={`Entregado: ${formatRoas(view.spendTotal > 0 ? totalDelivered / view.spendTotal : null)}`}
-          />
+          {showRoas ? (
+            <>
+              <Stat label="Gasto publicitario" value={formatMoney(view.spendTotal, currency)} />
+              <Stat
+                label="ROAS"
+                value={formatRoas(view.spendTotal > 0 ? totalRevenue / view.spendTotal : null)}
+                hint={`Entregado: ${formatRoas(view.spendTotal > 0 ? totalDelivered / view.spendTotal : null)}`}
+              />
+            </>
+          ) : null}
         </StatGrid>
       </Card>
 
-      <Card title="ROAS por plataforma">
-        {view.roas.length === 0 ? (
-          <p className="text-sm text-text-secondary">
-            {view.adAccounts === 0
-              ? "El ROAS necesita el gasto de una cuenta publicitaria (Meta Ads o TikTok Ads) conectada a esta tienda. Mientras tanto, abajo ves las ventas por canal según los UTM."
-              : "Todavía no hay gasto ni ventas atribuidas a Meta, TikTok o Google en este periodo."}
-          </p>
-        ) : (
-          <table className="w-full text-[13px]">
-            <thead>
-              <tr className="text-left text-[11px] uppercase tracking-[0.05em] text-text-secondary">
-                <th className="py-1 font-medium">Plataforma</th>
-                <th className="py-1 text-right font-medium">Gasto</th>
-                <th className="py-1 text-right font-medium">Ventas</th>
-                <th className="py-1 text-right font-medium">ROAS</th>
-                <th className="py-1 text-right font-medium">ROAS entregado</th>
-              </tr>
-            </thead>
-            <tbody>
-              {view.roas.map((row) => (
-                <tr key={row.platform} className="border-t border-border">
-                  <td className="py-2 text-text-primary">{row.label}</td>
-                  <td className="py-2 text-right text-text-primary">{formatMoney(row.spend, currency)}</td>
-                  <td className="py-2 text-right text-text-primary">{formatMoney(row.revenue, currency)}</td>
-                  <td className="py-2 text-right text-text-primary">{formatRoas(row.roas)}</td>
-                  <td className="py-2 text-right text-text-primary">{formatRoas(row.deliveredRoas)}</td>
+      {showRoas ? (
+        <Card title="ROAS por plataforma">
+          {view.roas.length === 0 ? (
+            <p className="text-sm text-text-secondary">
+              Todavía no hay gasto ni ventas atribuidas a Meta, TikTok o Google en este periodo.
+            </p>
+          ) : (
+            <table className="w-full text-[13px]">
+              <thead>
+                <tr className="text-left text-[11px] uppercase tracking-[0.05em] text-text-secondary">
+                  <th className="py-1 font-medium">Plataforma</th>
+                  <th className="py-1 text-right font-medium">Gasto</th>
+                  <th className="py-1 text-right font-medium">Ventas</th>
+                  <th className="py-1 text-right font-medium">ROAS</th>
+                  <th className="py-1 text-right font-medium">ROAS entregado</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </Card>
+              </thead>
+              <tbody>
+                {view.roas.map((row) => (
+                  <tr key={row.platform} className="border-t border-border">
+                    <td className="py-2 text-text-primary">{row.label}</td>
+                    <td className="py-2 text-right text-text-primary">{formatMoney(row.spend, currency)}</td>
+                    <td className="py-2 text-right text-text-primary">{formatMoney(row.revenue, currency)}</td>
+                    <td className="py-2 text-right text-text-primary">{formatRoas(row.roas)}</td>
+                    <td className="py-2 text-right text-text-primary">{formatRoas(row.deliveredRoas)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Card>
+      ) : null}
 
       <Card title="Ventas por canal">
         <ChannelTable rows={view.channels} currency={currency} empty="Sin pedidos en este periodo." />
@@ -466,26 +483,62 @@ export function AttributionView({
   );
 }
 
+/** "Pedidos este mes: 120 de 300 incluidos." under the plan status. */
+export function PlanUsageLine({ usage }: { usage: EmbedPlanUsage | null }) {
+  if (!usage) return null;
+  return (
+    <p className="mt-1 text-[12px] text-text-secondary">
+      {usage.stores > 1 ? `Pedidos este mes en tus ${usage.stores} tiendas: ` : "Pedidos este mes: "}
+      {formatCount(usage.ordersThisMonth)}
+      {usage.orderLimit !== null ? ` de ${formatCount(usage.orderLimit)} incluidos en tu plan` : ""}.
+    </p>
+  );
+}
+
+/** Shown while the month's orders exceed the plan; nothing stops syncing. */
+export function PlanUsageNotice({
+  usage,
+  canUpgrade,
+}: {
+  usage: EmbedPlanUsage | null;
+  /** A plan with more orders a month exists. */
+  canUpgrade: boolean;
+}) {
+  if (!usage?.overLimit || usage.orderLimit === null) return null;
+  return (
+    <Notice tone="warning">
+      Este mes llevas {formatCount(usage.ordersThisMonth)} pedidos y tu plan incluye{" "}
+      {formatCount(usage.orderLimit)}. CODTracked sigue sincronizando todo
+      {canUpgrade ? "; sube de plan para cubrir tu volumen." : "."}
+    </Notice>
+  );
+}
+
 export function PlanView({ home, planCard }: { home: ShopifyEmbedHome; planCard: ReactNode }) {
   return (
     <div className="space-y-4">
       {planCard}
       <Card title="Qué incluye cada plan">
-        <ul className="space-y-1.5 text-[13px] text-text-secondary">
-          <li>
-            <span className="font-medium text-text-primary">Starter:</span> pedidos, contra entrega, atribución y
-            ROAS de una tienda.
-          </li>
-          <li>
-            <span className="font-medium text-text-primary">Growth:</span> Starter más conciliación de pagos,
-            WhatsApp y automatizaciones.
-          </li>
-          <li>
-            <span className="font-medium text-text-primary">Scale:</span> Growth más conversiones a Meta y TikTok,
-            API y marca blanca.
-          </li>
-        </ul>
-        <p className="mt-3 text-[12px] text-text-secondary">
+        <p className="text-[13px] leading-relaxed text-text-secondary">
+          Todos los planes incluyen lo mismo: pedidos sincronizados desde Shopify, seguimiento de contra entrega
+          (por cobrar, cobrado, entregados y devueltos) y atribución de ventas por canal y campaña con la captura de
+          UTM en tu tema. Solo cambia cuántos pedidos al mes incluye cada uno.
+        </p>
+        {home.plans.length > 0 ? (
+          <ul className="mt-2 space-y-1.5 text-[13px] text-text-secondary">
+            {home.plans.map((plan) => (
+              <li key={plan.code}>
+                <span className="font-medium text-text-primary">{plan.name}:</span>{" "}
+                {plan.orderLimit !== null
+                  ? `hasta ${formatCount(plan.orderLimit)} pedidos al mes.`
+                  : "sin límite de pedidos al mes."}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <p className="mt-3 text-[12px] leading-relaxed text-text-secondary">
+          Los pedidos se cuentan por la fecha en que se hicieron en Shopify, por mes calendario en hora UTC. Si
+          un mes pasas los de tu plan, CODTracked sigue sincronizando todo y te lo avisa.
           Subes o bajas de plan en la página de planes de Shopify, sin contactar a soporte. El cargo aparece en tu
           factura de Shopify y este panel muestra el plan nuevo al volver.
         </p>

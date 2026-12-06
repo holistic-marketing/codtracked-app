@@ -22,6 +22,7 @@ import type {
   ShopifyEmbedCodView,
   ShopifyEmbedOrdersView,
 } from "@/lib/integrations/shopify/embed-types";
+import { shopifyOwnsCodLifecycle } from "@/lib/integrations/shopify/cod-ownership";
 import { labelOrderStatus } from "@/lib/orders/labels";
 import type { DatabaseClient } from "@/services/_shared";
 
@@ -85,7 +86,10 @@ export async function loadEmbedCodView(
   store: ShopifyEmbedStore,
   range: EmbedRange,
 ): Promise<ShopifyEmbedCodView> {
-  const rows = await loadMetricRows(admin, store.id, range);
+  const [rows, shopifyLifecycle] = await Promise.all([
+    loadMetricRows(admin, store.id, range),
+    shopifyOwnsCodLifecycle(admin, { storeId: store.id, agencyId: store.agency_id }),
+  ]);
   return {
     kind: "cod",
     range,
@@ -95,6 +99,7 @@ export async function loadEmbedCodView(
       ...row,
       label: labelOrderStatus(row.key),
     })),
+    shopifyLifecycle,
   };
 }
 

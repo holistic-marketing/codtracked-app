@@ -7,13 +7,19 @@ import { buildShopifyAppPricingPlansUrlFromShop } from "@/lib/billing/shopify-pr
 import { SHOPIFY_PENDING_PLAN_CODE_KEY } from "@/lib/billing/shopify-subscription-map";
 import {
   embedChannelLabel,
+  embedMonthStart,
   embedOrderAttribution,
   embedOrderPaymentKind,
   embedPaymentLabel,
+  embedPlanUsage,
   ordersHistoryLimited,
   themeEditorAppEmbedUrl,
 } from "@/lib/integrations/shopify/embed-metrics";
-import type { ShopifyEmbedHome, ShopifyEmbedOrder } from "@/lib/integrations/shopify/embed-types";
+import type {
+  ShopifyEmbedHome,
+  ShopifyEmbedOrder,
+  ShopifyEmbedPlanOption,
+} from "@/lib/integrations/shopify/embed-types";
 import { labelOrderStatus } from "@/lib/orders/labels";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { DatabaseClient } from "@/services/_shared";
@@ -101,6 +107,43 @@ function syncProblemFor(status: string | null | undefined): string | null {
 export const EMBED_HISTORY_NOTE =
   "Shopify comparte con CODTracked los pedidos de los últimos 60 días. Los pedidos más antiguos no se importan.";
 
+/**
+ * Orders placed this month (Shopify's date) in every store of the agency: the
+ * plan's monthly allowance is per agency. A shop installed from the App Store
+ * is its own agency, so this is that shop's orders.
+ */
+async function countAgencyOrdersThisMonth(
+  admin: DatabaseClient,
+  store: ShopifyEmbedStore,
+): Promise<{ count: number | null; stores: number; error: unknown }> {
+  const stores = await admin.from("stores").select("id").eq("agency_id", store.agency_id);
+  if (stores.error) return { count: null, stores: 1, error: stores.error };
+  const storeIds = (stores.data ?? []).map((row) => row.id);
+  if (!storeIds.includes(store.id)) storeIds.push(store.id);
+  const { count, error } = await admin
+    .from("orders")
+    .select("id", { count: "exact", head: true })
+    .in("store_id", storeIds)
+    .gte("created_at_source", embedMonthStart());
+  return { count, stores: storeIds.length, error };
+}
+
+/** Plan codes sold through Shopify App Pricing (Partner Dashboard handles). */
+const SHOPIFY_PLAN_CODES = ["starter", "growth", "scale"];
+
+/** The plans on Shopify's pricing page, smallest allowance first. */
+async function loadShopifyPlanOptions(admin: DatabaseClient): Promise<ShopifyEmbedPlanOption[]> {
+  const { data, error } = await admin
+    .from("plans")
+    .select("code, name, order_limit")
+    .in("code", SHOPIFY_PLAN_CODES)
+    .eq("is_active", true);
+  if (error) return [];
+  return (data ?? [])
+    .map((plan) => ({ code: plan.code, name: plan.name, orderLimit: plan.order_limit }))
+    .sort((a, b) => (a.orderLimit ?? Number.MAX_SAFE_INTEGER) - (b.orderLimit ?? Number.MAX_SAFE_INTEGER));
+}
+
 /** App Store surface: linked shop, plan state and recent orders (no Stripe). */
 export async function loadShopifyEmbedHome(
   shop: string,
@@ -124,6 +167,8 @@ export async function loadShopifyEmbedHome(
       syncProblem: null,
       historyNote: null,
       themeEditorUrl: themeEditorUrlFor(shop),
+      usage: null,
+      plans: await loadShopifyPlanOptions(admin),
     };
   }
 
@@ -139,7 +184,7 @@ export async function loadShopifyEmbedHome(
     throw new Error("No se pudo leer la conexión Shopify.");
   }
 
-  const [ordersLookup, countLookup] = await Promise.all([
+  const [ordersLookup, countLookup, monthLookup, plans] = await Promise.all([
     admin
       .from("orders")
       .select(EMBED_ORDER_COLUMNS)
@@ -147,12 +192,14 @@ export async function loadShopifyEmbedHome(
       .order("created_at_source", { ascending: false })
       .limit(HOME_RECENT_ORDERS),
     admin.from("orders").select("id", { count: "exact", head: true }).eq("store_id", store.id),
+    countAgencyOrdersThisMonth(admin, store),
+    loadShopifyPlanOptions(admin),
   ]);
-  if (ordersLookup.error || countLookup.error) {
+  if (ordersLookup.error || countLookup.error || monthLookup.error) {
     throw new Error("No se pudieron leer los pedidos de la tienda.");
   }
 
-  const { entitlements } = await loadAgencyEntitlements(admin, store.agency_id);
+  const { entitlements, limits } = await loadAgencyEntitlements(admin, store.agency_id);
   const planRequired = entitlements.tier !== "paid";
 
   let subscriptionStatus: string | null = null;
@@ -208,5 +255,7 @@ export async function loadShopifyEmbedHome(
     syncProblem: syncProblemFor(integrationLookup.data?.status),
     historyNote: ordersHistoryLimited(integrationLookup.data?.scopes) ? EMBED_HISTORY_NOTE : null,
     themeEditorUrl: themeEditorUrlFor(shop),
+    usage: planRequired ? null : embedPlanUsage(monthLookup.count ?? 0, limits?.orderLimit, monthLookup.stores),
+    plans,
   };
 }

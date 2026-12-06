@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import { orderContactMetadataPatch } from "@/lib/conversions/resolve-order-contact";
+import { shopifyCreatedLifecycleFields } from "@/lib/integrations/shopify/payment-update";
 import { shopifyOrderCreatedPayloadSchema } from "@/lib/jobs/handlers/shopify-order-payload";
 import type { Json } from "@/types/database.generated";
 
@@ -22,12 +23,14 @@ export function buildShopifyCreatedOrderInsert(input: {
   const total = data.total_amount;
   const shipping = data.shipping;
   const paymentStatus = data.payment_status ?? "cash_expected";
+  const collected = paymentStatus === "cash_collected" || paymentStatus === "partially_collected";
   const expectedCodAmount =
     data.expected_cod_amount !== undefined
       ? data.expected_cod_amount
-      : paymentStatus === "cash_expected"
+      : paymentStatus === "cash_expected" || collected
         ? total
         : null;
+  const lifecycle = shopifyCreatedLifecycleFields({ payload: data, now: input.now });
 
   return {
     agency_id: input.agencyId,
@@ -47,6 +50,8 @@ export function buildShopifyCreatedOrderInsert(input: {
     confirmation_status: "not_requested" as const,
     payment_status: paymentStatus,
     expected_cod_amount: expectedCodAmount,
+    ...(collected ? { collected_cod_amount: data.collected_cod_amount ?? total } : {}),
+    ...(lifecycle.cash_collected_at ? { cash_collected_at: lifecycle.cash_collected_at } : {}),
     source_name: input.live ? "shopify" : "shopify.mock",
     ...(shipping?.country_code ? { shipping_country_code: shipping.country_code } : {}),
     ...(shipping?.region ? { shipping_region: shipping.region } : {}),
@@ -63,6 +68,7 @@ export function buildShopifyCreatedOrderInsert(input: {
       ...(data.shipping_lines?.length ? { shopify_shipping_lines: data.shipping_lines } : {}),
       ...(data.note_attributes?.length ? { shopify_note_attributes: data.note_attributes } : {}),
       ...(shipping?.address1 ? { shopify_shipping_address1: shipping.address1 } : {}),
+      ...lifecycle.metadata,
       ...orderContactMetadataPatch(data.customer),
     } as Json,
     tags: input.live ? ["jobs", "shopify", "live"] : ["jobs", "shopify", "mock"],

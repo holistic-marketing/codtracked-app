@@ -25,6 +25,10 @@ export function formatPercent(rate: number | null) {
   return `${(rate * 100).toFixed(1)} %`;
 }
 
+export function formatCount(value: number) {
+  return new Intl.NumberFormat("es-PE", { maximumFractionDigits: 0 }).format(value);
+}
+
 export function formatRoas(roas: number | null) {
   if (roas == null || !Number.isFinite(roas)) return "—";
   return `${roas.toFixed(2)}x`;

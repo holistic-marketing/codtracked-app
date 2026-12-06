@@ -84,8 +84,31 @@ export const shopifyOrderShippingLineFieldsSchema = {
 
 export const shopifyOrderPaymentFieldsSchema = {
   payment_kind: z.enum(["cod", "prepaid"]).optional(),
-  payment_status: z.enum(["cash_expected", "unpaid", "refunded"]).optional(),
+  payment_status: z
+    .enum(["cash_expected", "unpaid", "refunded", "cash_collected", "partially_collected"])
+    .optional(),
   expected_cod_amount: z.number().nonnegative().nullable().optional(),
+  /** COD cash Shopify shows as received when the order is marked as paid after checkout. */
+  collected_cod_amount: z.number().nonnegative().nullable().optional(),
+  shopify_financial_status: z.string().min(1).max(40).optional(),
+  shopify_paid_timing: z.enum(["at_create", "after_create", "unpaid", "unknown"]).optional(),
+  shopify_cod_collected_at: z.string().datetime({ offset: true }).optional(),
+  shopify_received_amount: z.number().nonnegative().optional(),
+  /** The order had shipped when Shopify sent the update (webhooks). */
+  shopify_shipped: z.boolean().optional(),
+  /** When Shopify last changed the order: dates a webhook payment and spots stale snapshots. */
+  shopify_updated_at: z.string().datetime({ offset: true }).optional(),
+  /** A later payment may count as COD cash (COD cue, or only "manual", and no online cue). */
+  shopify_cod_collection_eligible: z.boolean().optional(),
+  /** The order carries an explicit COD cue (tag or payment method). */
+  shopify_cod_signal: z.boolean().optional(),
+  /** A fulfillment Shopify reports as delivered (not inferred from a payment). */
+  shopify_fulfillment_delivered: z.boolean().optional(),
+};
+
+/** Status from fulfillment/cancellation alone, for stores a courier or reconciliation drives. */
+export const shopifyOrderBaseStatusFieldsSchema = {
+  shopify_base_order_status: z.enum(ORDER_STATUSES).optional(),
 };
 
 export const shopifyMappedNoteAttributeSchema = z
@@ -138,6 +161,7 @@ export const shopifyOrderCreatedPayloadSchema = z.object({
   ...shopifyOrderLineItemsFieldsSchema,
   ...shopifyOrderShippingLineFieldsSchema,
   ...shopifyOrderPaymentFieldsSchema,
+  ...shopifyOrderBaseStatusFieldsSchema,
   ...shopifyOrderAttributionFieldsSchema,
   ...shopifyOrderNoteAttributeFieldsSchema,
 });
@@ -155,6 +179,7 @@ export const shopifyOrderUpdatedPayloadSchema = z.object({
   ...shopifyOrderLineItemsFieldsSchema,
   ...shopifyOrderShippingLineFieldsSchema,
   ...shopifyOrderPaymentFieldsSchema,
+  ...shopifyOrderBaseStatusFieldsSchema,
   ...shopifyOrderAttributionFieldsSchema,
   ...shopifyOrderNoteAttributeFieldsSchema,
 });

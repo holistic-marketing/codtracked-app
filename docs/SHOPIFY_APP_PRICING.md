@@ -17,7 +17,29 @@ Cobro de la app por **Shopify App Pricing** (cargo en la factura Shopify del mer
 - Agencias sin tienda Shopify: “Elegir plan” pide conectar una tienda primero (el plan se cobra en su factura de Shopify).
 - La sincronización de App Pricing reemplaza filas `demo` o `stripe`. Una fila `stripe` existente sigue dando acceso a su plan hasta que la agencia elija uno en Shopify o se limpie.
 
-## Qué desbloquea cada plan
+## Planes en Shopify (App Store)
+
+Lo que se vende por Shopify tiene que poder usarse dentro del Admin (requisito 2.2.2). Por eso, en el embed, en los planes de App Pricing y en el listado los tres planes incluyen **las mismas funciones** y solo cambian los **pedidos al mes**:
+
+| Plan | Precio (mes / año) | Pedidos al mes |
+| --- | --- | --- |
+| Starter | $9 / $90 | 300 |
+| Growth | $19 / $190 | 1,000 |
+| Scale | $99 / $990 | 5,000 |
+
+Funciones de todos los planes: pedidos sincronizados desde Shopify, seguimiento de contra entrega (por cobrar, cobrado, entregados y devueltos, con los estados del pedido en Shopify; ver `lib/integrations/shopify/cod-lifecycle.ts`: solo cuenta como cobro un pedido con señal de contra entrega, o sin otro método que "manual", pagado completo después de enviarse o más de 10 minutos después de hacerse. Solo aplica a tiendas instaladas desde Shopify y usadas desde el Admin: si la agencia tiene miembros en la consola, o la tienda tiene courier, eCart Pay, envíos o conciliación, sigue con esos datos como antes) y atribución por canal y campaña con la captura de UTM del theme app embed. Los pedidos se cuentan por su fecha en Shopify, mes calendario (UTC). Pasarse no corta la sincronización: el embed lo avisa y, si hay un plan con más pedidos, propone subir. El uso se cuenta en todas las tiendas de la agencia (una tienda instalada desde Shopify es su propia agencia).
+
+El ROAS solo aparece en tiendas que ya tienen una cuenta publicitaria conectada (el token vive en Vercel; no hay conexión por comercio). No se promete en Shopify hasta que cada comercio pueda conectar su cuenta de Meta o TikTok Ads desde el embed.
+
+Textos para Partner Dashboard → App Pricing (uno por plan, mismas funciones):
+
+- **Starter:** "Hasta 300 pedidos al mes. Pedidos sincronizados, seguimiento de contra entrega (por cobrar, cobrado, entregados y devueltos) y atribución de ventas por canal y campaña."
+- **Growth:** "Hasta 1.000 pedidos al mes. Todo lo de Starter."
+- **Scale:** "Hasta 5.000 pedidos al mes. Todo lo de Starter."
+
+## Qué desbloquea cada plan en la consola
+
+Esta tabla es la de la consola web (agencias). Esas funciones extra no se mencionan en Shopify.
 
 Sin plan gratis y sin prueba: se paga desde el primer día. Handles en Partner Dashboard: `starter`, `growth`, `scale` (`conector` queda fuera de los planes públicos). Código: [`lib/billing/entitlements.ts`](../lib/billing/entitlements.ts); features: migración `20261022140000_plans_features_no_free.sql`.
 

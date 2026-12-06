@@ -8,11 +8,13 @@ import {
   HomeView,
   Notice,
   OrdersView,
+  PlanUsageLine,
+  PlanUsageNotice,
   PlanView,
 } from "@/components/shopify/embed/EmbedViews";
 import { formatWhen } from "@/components/shopify/embed/format";
 import { embedWelcomePlanHandle } from "@/lib/billing/embed-plan-state";
-import type { EmbedRange } from "@/lib/integrations/shopify/embed-metrics";
+import { embedHasLargerPlan, type EmbedRange } from "@/lib/integrations/shopify/embed-metrics";
 import type {
   ShopifyEmbedResponse,
   ShopifyEmbedViewName,
@@ -39,7 +41,7 @@ const NAV: Array<{ view: ShopifyEmbedViewName; path: string; label: string }> = 
   { view: "home", path: "/embed", label: "Inicio" },
   { view: "orders", path: "/embed/orders", label: "Pedidos" },
   { view: "cod", path: "/embed/cod", label: "Contra entrega" },
-  { view: "attribution", path: "/embed/attribution", label: "Atribución y ROAS" },
+  { view: "attribution", path: "/embed/attribution", label: "Atribución" },
   { view: "plan", path: "/embed/plan", label: "Plan" },
 ];
 
@@ -268,6 +270,7 @@ export function ShopifyEmbeddedApp({
             {billing.changeNote ? (
               <p className="mt-1 text-[12px] font-medium leading-relaxed text-text-primary">{billing.changeNote}</p>
             ) : null}
+            <PlanUsageLine usage={home.usage} />
             <p className="mt-1 text-[12px] leading-relaxed text-text-secondary">{billing.billingNote}</p>
           </div>
           <div className="flex shrink-0 flex-col items-stretch gap-2">
@@ -292,6 +295,11 @@ export function ShopifyEmbeddedApp({
           </div>
         </div>
         {planNotice ? <div className="mt-3">{planNotice}</div> : null}
+        {home.usage?.overLimit ? (
+          <div className="mt-3">
+            <PlanUsageNotice usage={home.usage} canUpgrade={embedHasLargerPlan(home.usage, home.plans)} />
+          </div>
+        ) : null}
         {billing.pricingPlansUrl && (billing.showPlanCta || billing.showManagePlan) ? (
           <p className="mt-3 text-[11px] text-text-secondary">
             Se abre en el Admin de Shopify (fuera de este panel).{" "}

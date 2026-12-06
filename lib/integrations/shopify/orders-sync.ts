@@ -62,6 +62,28 @@ export async function fetchShopifyOrdersForSync(input: {
                 cancelledAt
                 displayFinancialStatus
                 displayFulfillmentStatus
+                fulfillments(first: 5) {
+                  status
+                  displayStatus
+                  deliveredAt
+                  createdAt
+                }
+                transactions(first: 10) {
+                  kind
+                  status
+                  processedAt
+                  createdAt
+                }
+                totalReceivedSet {
+                  shopMoney {
+                    amount
+                  }
+                }
+                totalRefundedSet {
+                  shopMoney {
+                    amount
+                  }
+                }
                 email
                 phone
                 note

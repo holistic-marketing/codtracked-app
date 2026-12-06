@@ -2,9 +2,18 @@ import type { EmbedPlanChange, EmbedPlanState } from "@/lib/billing/embed-plan-s
 import type {
   CodSummary,
   EmbedChannelRow,
+  EmbedPlanUsage,
   EmbedRange,
   EmbedRoasRow,
 } from "@/lib/integrations/shopify/embed-metrics";
+
+/** A plan as Shopify sells it: every plan has the same features, they differ in monthly orders. */
+export type ShopifyEmbedPlanOption = {
+  code: string;
+  name: string;
+  /** Orders a month the plan includes (null = no limit). */
+  orderLimit: number | null;
+};
 
 export type ShopifyEmbedOrder = {
   id: string;
@@ -37,6 +46,10 @@ export type ShopifyEmbedHome = {
   historyNote: string | null;
   /** Theme editor deep link that turns on the attribution app embed. */
   themeEditorUrl: string | null;
+  /** Orders this month against the active plan's allowance (null without a plan). */
+  usage: EmbedPlanUsage | null;
+  /** Plans merchants can pick on Shopify's pricing page, smallest first. */
+  plans: ShopifyEmbedPlanOption[];
 };
 
 export const SHOPIFY_EMBED_VIEWS = ["home", "orders", "cod", "attribution", "plan"] as const;
@@ -56,6 +69,8 @@ export type ShopifyEmbedCodView = {
   currencyCode: string;
   summary: CodSummary;
   statusRows: Array<{ key: string; label: string; count: number; amount: number }>;
+  /** Delivered, returned and collected come from Shopify (false: a courier or reconciliation drives them). */
+  shopifyLifecycle: boolean;
 };
 
 export type ShopifyEmbedAttributionView = {

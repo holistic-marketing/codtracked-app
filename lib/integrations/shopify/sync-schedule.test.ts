@@ -85,7 +85,7 @@ describe("shopify live filter + initial backfill", () => {
     assert.equal(
       needsShopifyInitialBackfill({
         last_success_at: "2026-07-25T00:00:00.000Z",
-        metadata: { shopify_initial_backfill_done: true },
+        metadata: { shopify_initial_backfill_done: true, shopify_backfill_version: 3 },
       }),
       false,
     );
@@ -99,7 +99,7 @@ describe("shopify live filter + initial backfill", () => {
     assert.equal(
       resolveShopifyScheduledSyncType({
         last_success_at: "2026-07-25T00:00:00.000Z",
-        metadata: { shopify_initial_backfill_done: true },
+        metadata: { shopify_initial_backfill_done: true, shopify_backfill_version: 3 },
       }),
       "incremental",
     );
@@ -153,5 +153,55 @@ describe("initial 90-day import from the Shopify embed", () => {
     assert.match(source, /exchangeShopifySessionForOfflineToken\(shop, input\.sessionToken\)/);
     // The plan re-read is not swallowed: the embed is told when Shopify could not be read.
     assert.doesNotMatch(source, /syncShopifyAppPricingForAgencySafe/);
+  });
+});
+
+describe("re-import after the history window or the token changes", () => {
+  it("runs a queued pull even when an earlier one completed", () => {
+    const integration = {
+      last_success_at: "2026-11-20T00:00:00.000Z",
+      metadata: {
+        shopify_initial_backfill_done: true,
+        shopify_backfill_version: 2,
+        shopify_initial_backfill_pending: true,
+      },
+    };
+    assert.equal(needsShopifyInitialBackfill(integration), true);
+    assert.equal(resolveShopifyScheduledSyncType(integration), "backfill");
+  });
+
+  it("waits before retrying a pull that just failed", () => {
+    const now = Date.parse("2026-12-06T12:00:00.000Z");
+    const pending = { shopify_initial_backfill_pending: true };
+    const failedRecently = {
+      last_success_at: "2026-12-01T00:00:00.000Z",
+      last_error_at: "2026-12-06T11:55:00.000Z",
+      metadata: pending,
+    };
+    assert.equal(isShopifySyncDue(failedRecently, now), false);
+    assert.equal(
+      isShopifySyncDue({ ...failedRecently, last_error_at: "2026-12-06T11:40:00.000Z" }, now),
+      true,
+    );
+    // The last attempt succeeded: run the queued pull right away.
+    assert.equal(
+      isShopifySyncDue(
+        { last_success_at: "2026-12-06T11:59:00.000Z", last_error_at: "2026-12-06T10:00:00.000Z", metadata: pending },
+        now,
+      ),
+      true,
+    );
+  });
+});
+
+describe("re-import only when queued", () => {
+  it("does not re-import a completed shop just because its backfill version is older", () => {
+    assert.equal(
+      needsShopifyInitialBackfill({
+        last_success_at: "2026-11-20T00:00:00.000Z",
+        metadata: { shopify_initial_backfill_done: true, shopify_backfill_version: 1 },
+      }),
+      false,
+    );
   });
 });

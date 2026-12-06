@@ -24,6 +24,45 @@ export function embedRangeStart(range: EmbedRange, now = new Date()): string | n
   return new Date(now.getTime() - days * 86_400_000).toISOString();
 }
 
+/** First instant (UTC) of the calendar month the plan's order allowance counts. */
+export function embedMonthStart(now = new Date()): string {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+}
+
+/** Orders placed this month against the plan's monthly allowance (null = no limit). */
+export type EmbedPlanUsage = {
+  ordersThisMonth: number;
+  orderLimit: number | null;
+  overLimit: boolean;
+  /** Stores whose orders count toward the plan (the agency's). */
+  stores: number;
+};
+
+export function embedPlanUsage(
+  ordersThisMonth: number,
+  orderLimit: number | null | undefined,
+  stores = 1,
+): EmbedPlanUsage {
+  const used = Number.isFinite(ordersThisMonth) ? Math.max(0, Math.floor(ordersThisMonth)) : 0;
+  const limit = typeof orderLimit === "number" && orderLimit > 0 ? orderLimit : null;
+  return {
+    ordersThisMonth: used,
+    orderLimit: limit,
+    overLimit: limit !== null && used > limit,
+    stores: Math.max(1, Math.floor(stores) || 1),
+  };
+}
+
+/** True when some plan includes more orders a month than the current allowance. */
+export function embedHasLargerPlan(
+  usage: EmbedPlanUsage | null,
+  plans: ReadonlyArray<{ orderLimit: number | null }>,
+): boolean {
+  if (!usage || usage.orderLimit === null) return false;
+  const limit = usage.orderLimit;
+  return plans.some((plan) => plan.orderLimit === null || plan.orderLimit > limit);
+}
+
 export type EmbedOrderRow = {
   order_status: string;
   payment_status: string;
@@ -72,6 +111,8 @@ export type CodSummary = {
   prepaidOrders: number;
   /** COD orders not delivered, returned or cancelled yet. */
   codInProgress: number;
+  /** COD orders whose cash is still owed (in progress, or delivered and not marked as paid). */
+  codToCollect: number;
   delivered: number;
   returned: number;
   cancelled: number;
@@ -92,6 +133,7 @@ export function summarizeCodOrders(rows: readonly EmbedOrderRow[]): CodSummary {
     codOrders: 0,
     prepaidOrders: 0,
     codInProgress: 0,
+    codToCollect: 0,
     delivered: 0,
     returned: 0,
     cancelled: 0,
@@ -112,18 +154,21 @@ export function summarizeCodOrders(rows: readonly EmbedOrderRow[]): CodSummary {
     if (kind === "cod") summary.codOrders += 1;
     else summary.prepaidOrders += 1;
 
+    const isReturned = RETURNED.has(row.order_status);
     if (DELIVERED.has(row.order_status)) {
       summary.delivered += 1;
       summary.deliveredRevenue += amount(row.total_amount);
-    } else if (RETURNED.has(row.order_status)) {
+    } else if (isReturned) {
       summary.returned += 1;
     } else if (isCancelled) {
       summary.cancelled += 1;
     } else if (kind === "cod") {
       summary.codInProgress += 1;
-      if (row.payment_status === "cash_expected") {
-        summary.cashToCollect += amount(row.expected_cod_amount ?? row.total_amount);
-      }
+    }
+    // Delivered but not marked as paid yet still owes its cash.
+    if (kind === "cod" && !isReturned && !isCancelled && row.payment_status === "cash_expected") {
+      summary.codToCollect += 1;
+      summary.cashToCollect += amount(row.expected_cod_amount ?? row.total_amount);
     }
     summary.cashCollected += amount(row.collected_cod_amount);
   }

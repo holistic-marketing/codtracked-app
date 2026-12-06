@@ -4,8 +4,11 @@ import {
   computeEmbedRoas,
   countOrdersByStatus,
   embedChannelLabel,
+  embedHasLargerPlan,
+  embedMonthStart,
   embedOrderAttribution,
   embedOrderPaymentKind,
+  embedPlanUsage,
   embedRangeStart,
   ordersHistoryLimited,
   parseEmbedRange,
@@ -58,6 +61,16 @@ describe("embed COD summary", () => {
     assert.equal(summary.revenue, 400);
     assert.equal(summary.deliveryRate, 0.5);
     assert.equal(summary.returnRate, 0.5);
+  });
+
+  it("keeps the cash of a delivered COD order to collect until it is marked as paid", () => {
+    const summary = summarizeCodOrders([
+      row({ order_status: "delivered", payment_status: "cash_expected", expected_cod_amount: 70 }),
+      row({ order_status: "returned", payment_status: "cash_expected" }),
+    ]);
+    assert.equal(summary.delivered, 1);
+    assert.equal(summary.codInProgress, 0);
+    assert.equal(summary.cashToCollect, 70);
   });
 
   it("leaves rates empty until an order is delivered or returned", () => {
@@ -140,5 +153,48 @@ describe("embed helpers", () => {
     assert.equal(ordersHistoryLimited(["read_orders"]), true);
     assert.equal(ordersHistoryLimited(["read_orders", "read_all_orders"]), false);
     assert.equal(ordersHistoryLimited(null), true);
+  });
+});
+
+describe("embed plan usage", () => {
+  it("counts the month from its first day in UTC", () => {
+    assert.equal(embedMonthStart(new Date("2026-12-06T03:00:00Z")), "2026-12-01T00:00:00.000Z");
+    assert.equal(embedMonthStart(new Date("2027-01-01T00:00:00Z")), "2027-01-01T00:00:00.000Z");
+  });
+
+  it("flags a month above the plan's orders and never below", () => {
+    assert.deepEqual(embedPlanUsage(120, 300), { ordersThisMonth: 120, orderLimit: 300, overLimit: false, stores: 1 });
+    assert.deepEqual(embedPlanUsage(300, 300), { ordersThisMonth: 300, orderLimit: 300, overLimit: false, stores: 1 });
+    assert.deepEqual(embedPlanUsage(301, 300), { ordersThisMonth: 301, orderLimit: 300, overLimit: true, stores: 1 });
+  });
+
+  it("counts the agency's stores toward the plan", () => {
+    assert.equal(embedPlanUsage(1200, 1000, 3).stores, 3);
+    assert.equal(embedPlanUsage(1200, 1000, 3).overLimit, true);
+  });
+
+  it("treats a missing limit as unlimited", () => {
+    assert.deepEqual(embedPlanUsage(9000, null), { ordersThisMonth: 9000, orderLimit: null, overLimit: false, stores: 1 });
+    assert.deepEqual(embedPlanUsage(5, 0), { ordersThisMonth: 5, orderLimit: null, overLimit: false, stores: 1 });
+  });
+});
+
+describe("embed plan upgrade hint", () => {
+  const plans = [{ orderLimit: 300 }, { orderLimit: 1000 }, { orderLimit: 5000 }];
+  it("offers an upgrade only when a plan with more orders exists", () => {
+    assert.equal(embedHasLargerPlan(embedPlanUsage(400, 300), plans), true);
+    assert.equal(embedHasLargerPlan(embedPlanUsage(6000, 5000), plans), false);
+    assert.equal(embedHasLargerPlan(null, plans), false);
+  });
+
+  it("counts delivered COD orders not marked as paid as still to collect", () => {
+    const summary = summarizeCodOrders([
+      row({ order_status: "delivered", payment_status: "cash_expected", expected_cod_amount: 70 }),
+      row(),
+      row({ order_status: "delivered", payment_status: "cash_collected", collected_cod_amount: 100 }),
+    ]);
+    assert.equal(summary.codToCollect, 2);
+    assert.equal(summary.codInProgress, 1);
+    assert.equal(summary.cashToCollect, 170);
   });
 });

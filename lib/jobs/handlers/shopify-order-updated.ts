@@ -7,8 +7,14 @@ import {
 import { syncShopifyOrderItems } from "@/lib/jobs/handlers/shopify-sync-order-items";
 import { upsertShopifyCustomer } from "@/lib/jobs/handlers/shopify-upsert-customer";
 import { upsertShopifyOrderAttribution } from "@/lib/jobs/handlers/shopify-upsert-attribution";
-import { shouldApplyShopifyPaymentSync } from "@/lib/integrations/shopify/map-payment";
-import { shouldApplyShopifyOrderStatus } from "@/lib/orders/status-precedence";
+import {
+  SHOPIFY_SOURCE_UPDATED_AT_KEY,
+  isStaleShopifyPayload,
+  planShopifyOrderStatus,
+  planShopifyPaymentUpdate,
+} from "@/lib/integrations/shopify/payment-update";
+import { shopifyOwnsCodLifecycle } from "@/lib/integrations/shopify/cod-ownership";
+import type { ShopifyMappedPaymentStatus } from "@/lib/integrations/shopify/map-payment";
 import { orderContactMetadataPatch } from "@/lib/conversions/resolve-order-contact";
 import type { Json } from "@/types/database.generated";
 import type { OrderStatus } from "@/types/orders";
@@ -38,7 +44,9 @@ export const handleShopifyOrderUpdated: JobHandler = async ({
   const data = parsed.data;
   const existing = await admin
     .from("orders")
-    .select("id, order_status, customer_id, payment_status, expected_cod_amount, metadata")
+    .select(
+      "id, order_status, customer_id, payment_status, expected_cod_amount, collected_cod_amount, cash_collected_at, metadata",
+    )
     .eq("store_id", job.store_id)
     .eq("external_order_id", data.external_order_id)
     .maybeSingle();
@@ -56,6 +64,16 @@ export const handleShopifyOrderUpdated: JobHandler = async ({
     existing.data.metadata && typeof existing.data.metadata === "object"
       ? (existing.data.metadata as Record<string, unknown>)
       : {};
+  // An older Shopify snapshot (a queued sync job) never overwrites a newer one.
+  if (isStaleShopifyPayload(data.shopify_updated_at, meta)) {
+    return {
+      ok: true,
+      action: "skipped",
+      entityType: "order",
+      entityId: existing.data.id,
+      detail: "stale_snapshot",
+    };
+  }
   if (
     data.demo_seed &&
     typeof meta.last_update_seed === "string" &&
@@ -80,14 +98,42 @@ export const handleShopifyOrderUpdated: JobHandler = async ({
 
   const live = data.mode === "live" || job.job_type === "shopify.order.updated";
   const shipping = data.shipping;
-  const canSyncPayment = shouldApplyShopifyPaymentSync(existing.data.payment_status);
+  const now = new Date();
+  // Couriers, payment processors and reconciliation keep the COD lifecycle of their stores.
+  const shopifyOwnsLifecycle = await shopifyOwnsCodLifecycle(admin, {
+    storeId: job.store_id,
+    agencyId: job.agency_id,
+  });
+  const paymentPlan = planShopifyPaymentUpdate({
+    payload: data,
+    existing: {
+      payment_status: existing.data.payment_status,
+      expected_cod_amount: existing.data.expected_cod_amount,
+      collected_cod_amount: existing.data.collected_cod_amount,
+      cash_collected_at: existing.data.cash_collected_at,
+      metadata: meta,
+    },
+    shopifyOwnsLifecycle,
+    now,
+  });
+  const statusPlan = planShopifyOrderStatus({
+    current: existing.data.order_status as OrderStatus,
+    payload: data,
+    collected: paymentPlan.collected,
+    shopifyOwnsLifecycle,
+    metadata: meta,
+    now: now.toISOString(),
+    rejectedCollection: paymentPlan.rejectedCollection,
+  });
   const patch: {
     order_status?: (typeof ORDER_STATUSES)[number];
     total_amount?: number;
     subtotal_amount?: number;
     shipping_amount?: number;
     expected_cod_amount?: number | null;
-    payment_status?: "cash_expected" | "unpaid" | "refunded";
+    collected_cod_amount?: number | null;
+    cash_collected_at?: string | null;
+    payment_status?: ShopifyMappedPaymentStatus;
     customer_id?: string;
     shipping_country_code?: string;
     shipping_region?: string;
@@ -108,19 +154,14 @@ export const handleShopifyOrderUpdated: JobHandler = async ({
       ...(data.note_attributes?.length ? { shopify_note_attributes: data.note_attributes } : {}),
       ...(shipping?.address1 ? { shopify_shipping_address1: shipping.address1 } : {}),
       ...orderContactMetadataPatch(data.customer),
+      ...paymentPlan.metadata,
+      ...statusPlan.metadata,
+      ...(data.shopify_updated_at ? { [SHOPIFY_SOURCE_UPDATED_AT_KEY]: data.shopify_updated_at } : {}),
     } as Json,
   };
   // Orders imported before the payload carried Shopify's date kept the sync time.
   if (data.source_created_at) patch.created_at_source = data.source_created_at;
-  if (
-    data.order_status &&
-    shouldApplyShopifyOrderStatus(
-      existing.data.order_status as OrderStatus,
-      data.order_status as OrderStatus,
-    )
-  ) {
-    patch.order_status = data.order_status;
-  }
+  if (statusPlan.status) patch.order_status = statusPlan.status;
   if (typeof data.total_amount === "number") {
     patch.total_amount = data.total_amount;
   }
@@ -131,25 +172,15 @@ export const handleShopifyOrderUpdated: JobHandler = async ({
     patch.shipping_amount = data.shipping_amount;
   }
 
-  if (canSyncPayment) {
-    if (data.payment_status) {
-      patch.payment_status = data.payment_status;
-    }
-    if (data.expected_cod_amount !== undefined) {
-      patch.expected_cod_amount = data.expected_cod_amount;
-    } else if (typeof data.total_amount === "number") {
-      // Only refresh COD expected when still in a Shopify-owned payment state and kind is COD.
-      const kind =
-        data.payment_kind ??
-        (typeof meta.shopify_payment_kind === "string" ? meta.shopify_payment_kind : null);
-      const treatsAsCod =
-        kind === "cod" ||
-        (!kind &&
-          (existing.data.payment_status === "cash_expected" ||
-            (existing.data.expected_cod_amount != null &&
-              Number(existing.data.expected_cod_amount) > 0)));
-      patch.expected_cod_amount = treatsAsCod ? data.total_amount : null;
-    }
+  if (paymentPlan.payment_status) patch.payment_status = paymentPlan.payment_status;
+  if (paymentPlan.expected_cod_amount !== undefined) {
+    patch.expected_cod_amount = paymentPlan.expected_cod_amount;
+  }
+  if (paymentPlan.collected_cod_amount !== undefined) {
+    patch.collected_cod_amount = paymentPlan.collected_cod_amount;
+  }
+  if (paymentPlan.cash_collected_at !== undefined) {
+    patch.cash_collected_at = paymentPlan.cash_collected_at;
   }
 
   if (customerId && (!existing.data.customer_id || existing.data.customer_id !== customerId)) {

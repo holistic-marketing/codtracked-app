@@ -1,6 +1,7 @@
 import "server-only";
 
 import {
+  SHOPIFY_BACKFILL_RETRY_MS,
   SHOPIFY_BACKFILL_VERSION,
   SHOPIFY_SYNC_INTERVAL_MS,
   isLiveShopifyIntegration,
@@ -109,6 +110,18 @@ export async function sweepShopifyScheduledSyncs(
     }
 
     const syncType = resolveShopifyScheduledSyncType(integration);
+    // A backfill can outlast the minute between sweeps (and the install runs one inline):
+    // never start a second sync while one is still running for this store.
+    if (await shopifySyncInFlight(admin, integration.id)) {
+      result.results.push({
+        integrationId: integration.id,
+        storeId,
+        syncType,
+        outcome: "skipped",
+        message: "Sincronización en curso",
+      });
+      continue;
+    }
     try {
       const run = await scheduledShopifySync(admin, {
         agencyId: integration.agency_id,
@@ -159,6 +172,19 @@ export async function sweepShopifyScheduledSyncs(
   }
 
   return result;
+}
+
+/** True while a sync run for this integration started less than SHOPIFY_BACKFILL_RETRY_MS ago is still running. */
+async function shopifySyncInFlight(admin: DatabaseClient, integrationId: string): Promise<boolean> {
+  const since = new Date(Date.now() - SHOPIFY_BACKFILL_RETRY_MS).toISOString();
+  const { count, error } = await admin
+    .from("sync_runs")
+    .select("id", { count: "exact", head: true })
+    .eq("integration_id", integrationId)
+    .eq("status", "running")
+    .gte("created_at", since);
+  if (error) return false;
+  return (count ?? 0) > 0;
 }
 
 async function markInitialBackfillDone(
