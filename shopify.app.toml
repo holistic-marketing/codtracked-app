@@ -23,6 +23,8 @@ use_legacy_install_flow = false
 # Docs: https://shopify.dev/docs/apps/build/security/storefront/declare-network-access
 [network_access]
 allowed_sources = [ ]
+# The embed never sends shoppers to an external host.
+allowed_navigation_hosts = [ ]
 
 [auth]
 redirect_urls = [
